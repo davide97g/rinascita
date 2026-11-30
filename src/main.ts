@@ -1,5 +1,6 @@
 // Rinascita: idle game. Bidino ripulisce un mondo-discarica; dove pulisce, la natura rinasce.
 import { BOAT_COST, GENS, STAGES, STAGE_BONUS, UPS, type Gen, type Up } from './data';
+import { initAudio, isMuted, setLife, sfx, toggleMute } from './audio';
 import { fmtKg, fmtTime } from './format';
 import * as G from './game';
 import { C_START, createWorld } from './world';
@@ -89,6 +90,7 @@ function regionsReborn(list: number[]) {
     });
   }
   if (list.length) {
+    sfx.reborn();
     syncWorld();
     renderStages();
   }
@@ -120,6 +122,7 @@ function collect(x: number, y: number) {
     const v = G.treasureValue(s);
     s.treasures++;
     regionsReborn(G.gain(s, v));
+    sfx.treasure();
     floater(x, y, `Tesoro! +${fmtKg(v)}`, true);
     toast('Hai trovato un tesoro tra i rifiuti');
     return;
@@ -127,6 +130,7 @@ function collect(x: number, y: number) {
   const item = world.tap(x, y);
   const v = G.tapValue(s) * (item ? 3 : 1);
   s.taps++;
+  sfx.collect(item);
   regionsReborn(G.gain(s, v));
   floater(x, y, `+${fmtKg(v)}`, item);
   if (++tapsSinceStart === 6) $('hint').hidden = true;
@@ -137,6 +141,7 @@ let tab = 'gens';
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) =>
   b.addEventListener('click', () => {
     const t = b.dataset.tab!;
+    sfx.tab();
     if (t === tab && !desktop()) sheet.classList.toggle('closed');
     else sheet.classList.remove('closed');
     tab = t;
@@ -176,6 +181,7 @@ const genRows: { g: Gen; row: HTMLElement; n: HTMLElement; out: HTMLElement; btn
     btn.addEventListener('click', () => {
       const n = buyN === 0 ? G.maxBuy(s, g) : buyN;
       if (G.buyGen(s, g, n)) {
+        sfx.buy();
         syncWorld();
         refresh();
       }
@@ -203,6 +209,7 @@ const upRows: { u: Up; row: HTMLElement; btn: HTMLButtonElement }[] = [];
     btn.textContent = fmtKg(u.cost);
     btn.addEventListener('click', () => {
       if (G.buyUp(s, u)) {
+        sfx.upgrade();
         syncWorld();
         toast(`${u.name}: fatto`);
         refresh();
@@ -242,6 +249,7 @@ function renderStages() {
   bb.textContent = fmtKg(BOAT_COST);
   bb.addEventListener('click', () => {
     if (G.buyBoat(s)) {
+      sfx.reborn();
       syncWorld();
       renderStages();
       modal({ eyebrow: 'Fine del primo capitolo', title: 'La barca è pronta', text: 'Bidino la guarda dalla spiaggia. Il mare è il prossimo capitolo: arriva con un aggiornamento. Intanto gli aiutanti continuano a raccogliere.', ok: 'Che bello' });
@@ -350,6 +358,27 @@ function refresh() {
       .join('');
 }
 
+// ---------- audio: parte al primo tocco (i browser lo vogliono così), M o il bottone per il muto ----------
+addEventListener('pointerdown', () => initAudio(), { capture: true });
+const muteBtn = $<HTMLButtonElement>('mute');
+const showMute = () => {
+  muteBtn.textContent = isMuted() ? '♪ spento' : '♪';
+  muteBtn.setAttribute('aria-pressed', String(isMuted()));
+};
+muteBtn.addEventListener('click', () => {
+  initAudio();
+  toggleMute();
+  showMute();
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'm' || e.key === 'M') {
+    initAudio();
+    toggleMute();
+    showMute();
+  }
+});
+showMute();
+
 // ---------- tempo, salvataggi, gioco chiuso ----------
 let saving = true;
 const persist = () => saving && G.save(s);
@@ -358,6 +387,7 @@ function welcomeBack(seconds: number) {
   const before = s.stage;
   const r = G.catchUp(s, seconds);
   if (r.got <= 0) return;
+  sfx.welcome();
   modal({
     eyebrow: 'Bentornato',
     title: `Sei stato via ${fmtTime(r.seconds)}`,
@@ -385,6 +415,7 @@ let nextTreasure = 40 + Math.random() * 40;
 let clock = 0;
 let lastWall = Date.now();
 let lastUi = 0;
+let lastLife = 0;
 let lastRegionBuild = s.stage;
 function frame(now: number) {
   const wall = Date.now();
@@ -402,10 +433,15 @@ function frame(now: number) {
     syncWorld();
   }
   world.setC(worldC());
+  if (now - lastLife > 500) {
+    lastLife = now;
+    setLife(worldC());
+  }
   const dt = Math.min(0.05, econ || 0.016);
   clock += dt;
   if (clock > nextTreasure && !world.treasureOn) {
     world.spawnTreasure(20);
+    sfx.treasureAppear();
     nextTreasure = clock + G.treasureEvery(s) * (0.7 + Math.random() * 0.6);
   }
   world.frame(dt);

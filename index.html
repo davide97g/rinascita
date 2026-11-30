@@ -46,6 +46,8 @@
       .bank { text-shadow: 0 2px 10px #000b; min-width: 0; }
       .kg { font-family: var(--hand); font-size: clamp(30px, 8vw, 46px); line-height: 1; font-variant-numeric: tabular-nums; }
       .rate { font-size: 13px; font-weight: 800; color: var(--lamp); margin-top: 2px; }
+      .mute { pointer-events: auto; margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 5px 12px; font-weight: 800; font-size: 13px; color: var(--ink-dim); }
+      .mute[aria-pressed="true"] { color: var(--rust); }
       .region {
         pointer-events: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
         padding: 8px 12px 9px; width: min(46vw, 260px); display: grid; gap: 5px;
@@ -142,6 +144,7 @@
       <div class="bank">
         <div class="kg" id="kg">0 kg</div>
         <div class="rate" id="rate">tocca per raccogliere</div>
+        <button class="mute" id="mute" type="button" aria-label="Audio acceso o spento (tasto M)">♪</button>
       </div>
       <div class="region" id="regionCard">
         <div class="rname" id="rname">Il cortile</div>

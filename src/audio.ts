@@ -1,0 +1,268 @@
+// Suoni e musica generati con Web Audio, nessun file esterno.
+// Musica: "Germogli", ninna nanna originale in Re maggiore (pad morbido, kalimba, basso di legno).
+// Il suono segue il mondo: nella discarica vento e ronzio di fabbrica, filtro scuro e kalimba rada;
+// man mano che la terra rinasce il filtro si apre, la kalimba riempie la frase, arrivano uccellini e grilli.
+
+let ctx: AudioContext | null = null;
+let master: GainNode, musicBus: GainNode, sfxBus: GainNode, ambBus: GainNode;
+let padFilter: BiquadFilterNode;
+let noiseBuf: AudioBuffer;
+let wind: { g: GainNode; f: BiquadFilterNode } | null = null;
+let hum: GainNode | null = null;
+let muted = false;
+let life = 0; // 0 discarica … 1 rinata
+const VOL = 0.6;
+const KEY = 'rinascita-muted';
+try {
+  muted = localStorage.getItem(KEY) === '1';
+} catch {}
+
+const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+const t0 = () => (ctx ? ctx.currentTime : 0);
+
+export function initAudio() {
+  if (ctx) {
+    if (ctx.state === 'suspended') void ctx.resume();
+    return;
+  }
+  const AC = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  master = ctx.createGain();
+  master.gain.value = muted ? 0 : VOL;
+  master.connect(ctx.destination);
+  musicBus = ctx.createGain();
+  musicBus.gain.value = 0.22;
+  musicBus.connect(master);
+  sfxBus = ctx.createGain();
+  sfxBus.gain.value = 0.6;
+  sfxBus.connect(master);
+  ambBus = ctx.createGain();
+  ambBus.gain.value = 0.5;
+  ambBus.connect(master);
+  padFilter = ctx.createBiquadFilter();
+  padFilter.type = 'lowpass';
+  padFilter.frequency.value = 700;
+  padFilter.Q.value = 0.4;
+  padFilter.connect(musicBus);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  // vento della discarica
+  {
+    const s = ctx.createBufferSource();
+    s.buffer = noiseBuf;
+    s.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 380;
+    f.Q.value = 0.7;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    s.connect(f).connect(g).connect(ambBus);
+    s.start();
+    wind = { g, f };
+  }
+  // ronzio lontano delle fabbriche
+  {
+    const o = ctx.createOscillator(), o2 = ctx.createOscillator();
+    o.type = o2.type = 'sawtooth';
+    o.frequency.value = 55;
+    o2.frequency.value = 55.6;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 160;
+    hum = ctx.createGain();
+    hum.gain.value = 0;
+    o.connect(f);
+    o2.connect(f);
+    f.connect(hum).connect(ambBus);
+    o.start();
+    o2.start();
+  }
+  startMusic();
+  setLife(life);
+}
+
+export function toggleMute() {
+  muted = !muted;
+  try {
+    localStorage.setItem(KEY, muted ? '1' : '0');
+  } catch {}
+  if (ctx) master.gain.setTargetAtTime(muted ? 0 : VOL, ctx.currentTime, 0.05);
+  return muted;
+}
+export const isMuted = () => muted;
+
+/** Quanto è rinato il mondo visibile, 0..1: muove vento, ronzio, filtro della musica, animali. */
+export function setLife(c: number) {
+  life = c;
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  wind!.g.gain.setTargetAtTime(0.16 * (1 - c) ** 1.5, t, 0.5);
+  wind!.f.frequency.setTargetAtTime(300 + 200 * Math.sin(t * 0.13) ** 2, t, 1);
+  hum!.gain.setTargetAtTime(0.05 * Math.max(0, 1 - c * 1.6), t, 0.5);
+  padFilter.frequency.setTargetAtTime(650 + 2600 * c, t, 0.6);
+}
+
+// ---------- strumenti ----------
+function env(g: GainNode, t: number, a: number, peak: number, dec: number) {
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(peak, t + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
+}
+function kalimba(m: number, t: number, vol = 0.18, bus: AudioNode = musicBus) {
+  if (!ctx) return;
+  const f = hz(m);
+  [1, 2.01, 4.2].forEach((mul, i) => {
+    const o = ctx!.createOscillator(), g = ctx!.createGain();
+    o.type = i ? 'sine' : 'triangle';
+    o.frequency.value = f * mul;
+    env(g, t, 0.004, vol * [1, 0.35, 0.12][i], [1.4, 0.5, 0.18][i]);
+    o.connect(g).connect(bus);
+    o.start(t);
+    o.stop(t + 1.6);
+  });
+}
+function pad(ms: number[], t: number, dur: number) {
+  if (!ctx) return;
+  for (const m of ms)
+    for (const det of [-6, 6]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = hz(m);
+      o.detune.value = det;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.05, t + dur * 0.35);
+      g.gain.linearRampToValueAtTime(0.0001, t + dur * 1.05);
+      o.connect(g).connect(padFilter);
+      o.start(t);
+      o.stop(t + dur * 1.1);
+    }
+}
+function bass(m: number, t: number) {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.value = hz(m);
+  env(g, t, 0.01, 0.22, 1.2);
+  o.connect(g).connect(musicBus);
+  o.start(t);
+  o.stop(t + 1.4);
+}
+function blip(f0: number, f1: number, t: number, dur: number, vol: number, type: OscillatorType = 'sine', bus: AudioNode = sfxBus) {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  env(g, t, 0.005, vol, dur);
+  o.connect(g).connect(bus);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+}
+function rustle(t: number, dur: number, vol: number, freq = 2400) {
+  if (!ctx) return;
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuf;
+  f.type = 'bandpass';
+  f.frequency.value = freq;
+  f.Q.value = 1.2;
+  env(g, t, 0.005, vol, dur);
+  s.connect(f).connect(g).connect(sfxBus);
+  s.start(t, Math.random());
+  s.stop(t + dur + 0.05);
+}
+
+// ---------- musica ----------
+// Accordi (2 battute ciascuno): Re maj7, Si-7, Sol maj7, La6. Kalimba sulla pentatonica di Re.
+const CHORDS = [
+  { pad: [62, 66, 69, 73], bass: 38, tones: [62, 66, 69, 73, 74, 78] },
+  { pad: [59, 62, 66, 69], bass: 35, tones: [59, 62, 66, 69, 71, 74] },
+  { pad: [55, 59, 62, 66], bass: 31, tones: [62, 66, 67, 71, 74, 78] },
+  { pad: [57, 61, 64, 66], bass: 33, tones: [61, 64, 66, 69, 73, 76] },
+];
+// motivi in gradi della lista "tones", 8 ottavi a battuta, -1 = pausa
+const MOTIFS = [
+  [2, -1, 3, -1, 4, -1, 3, -1],
+  [4, -1, -1, 3, 2, -1, 0, -1],
+  [1, -1, 2, 3, -1, -1, 2, -1],
+  [3, -1, 5, -1, 4, 3, -1, -1],
+  [0, -1, -1, -1, 2, -1, 1, -1],
+  [5, -1, 4, -1, 3, -1, 1, -1],
+];
+const PHRASE = [0, 1, 2, 4, 3, 1, 5, 4]; // una battuta per voce, 8 battute
+const BPM = 76, EIGHTH = 60 / BPM / 2;
+let step = 0, nextAt = 0;
+function startMusic() {
+  nextAt = t0() + 0.2;
+  setInterval(schedule, 90);
+}
+function schedule() {
+  if (!ctx || ctx.state !== 'running') return;
+  while (nextAt < ctx.currentTime + 0.3) {
+    const bar = Math.floor(step / 8) % 8, inBar = step % 8;
+    const ch = CHORDS[Math.floor(bar / 2)];
+    if (inBar === 0 && bar % 2 === 0) pad(ch.pad, nextAt, EIGHTH * 16);
+    if (inBar === 0 || (inBar === 4 && life > 0.4)) bass(ch.bass + (inBar === 4 ? 7 : 0), nextAt);
+    const deg = MOTIFS[PHRASE[bar]][inBar];
+    // nella discarica la kalimba suona solo le note forti; rinascendo riempie tutta la frase
+    const keep = deg >= 0 && (inBar % 4 === 0 || Math.random() < 0.25 + life * 0.75);
+    if (keep) kalimba(ch.tones[deg] + (life > 0.85 && bar >= 4 ? 12 : 0), nextAt, 0.12 + 0.06 * life);
+    // animali: uccellini dal tramonto in poi, grilli di notte
+    if (life > 0.5 && Math.random() < (life - 0.5) * 0.18) bird(nextAt + Math.random() * EIGHTH);
+    if (life > 0.8 && inBar % 2 === 0) cricket(nextAt, (life - 0.8) * 5);
+    nextAt += EIGHTH;
+    step++;
+  }
+}
+function bird(t: number) {
+  const base = 2600 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < n; i++) blip(base, base * (1.2 + Math.random() * 0.4), t + i * 0.09, 0.07, 0.035, 'sine', ambBus);
+}
+function cricket(t: number, amt: number) {
+  for (let i = 0; i < 3; i++) blip(4300, 4200, t + i * 0.035, 0.02, 0.012 * amt, 'square', ambBus);
+}
+
+// ---------- effetti ----------
+export const sfx = {
+  collect(item: boolean) {
+    const t = t0(), p = 0.9 + Math.random() * 0.25;
+    blip(520 * p, 300 * p, t, 0.09, 0.16);
+    rustle(t, 0.07, 0.05, 1800 + Math.random() * 1200);
+    if (item) blip(780 * p, 1170 * p, t + 0.06, 0.12, 0.1, 'triangle');
+  },
+  buy() {
+    const t = t0();
+    kalimba(74, t, 0.2, sfxBus);
+    kalimba(81, t + 0.08, 0.2, sfxBus);
+  },
+  upgrade() {
+    const t = t0();
+    [74, 78, 81, 86].forEach((m, i) => kalimba(m, t + i * 0.07, 0.18, sfxBus));
+  },
+  cantAfford() {
+    blip(220, 180, t0(), 0.12, 0.08, 'triangle');
+  },
+  treasureAppear() {
+    const t = t0();
+    [93, 98, 102, 105].forEach((m, i) => blip(hz(m), hz(m) * 1.01, t + i * 0.06, 0.18, 0.05, 'triangle'));
+  },
+  treasure() {
+    const t = t0();
+    for (let i = 0; i < 9; i++) kalimba(86 + [0, 4, 7, 12, 7, 12, 16, 19, 24][i], t + i * 0.055, 0.14, sfxBus);
+  },
+  reborn() {
+    const t = t0();
+    [62, 66, 69, 73, 78].forEach((m, i) => kalimba(m, t + i * 0.12, 0.2, sfxBus));
+    pad([50, 57, 62, 66, 69], t, 3.5);
+    for (let i = 0; i < 5; i++) bird(t + 0.6 + i * 0.35);
+  },
+  welcome() {
+    const t = t0();
+    [69, 74, 78].forEach((m, i) => kalimba(m, t + i * 0.15, 0.16, sfxBus));
+  },
+  tab() {
+    blip(900, 700, t0(), 0.04, 0.05, 'triangle');
+  },
+};
