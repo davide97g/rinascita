@@ -1125,7 +1125,7 @@ export function createDaily(ctx: DailyCtx) {
 
 const CSS = `
 body.daily .hud, body.daily .dock, body.daily .help, body.daily .trophies, body.daily .toasts, body.daily .banner,
-body.daily .card-pop, body.daily .away, body.daily #shopBtnM, body.daily #goBtnM, body.daily .shop, body.daily .ba-modal, body.daily .tut, body.daily .tutp, body.daily .tutr, body.daily #perf { display: none !important; }
+body.daily .card-pop, body.daily .away, body.daily #shopBtnM, body.daily #goBtnM, body.daily .shop, body.daily .ba-modal, body.daily .tut, body.daily .tutp, body.daily .tutr, body.daily .surp, body.daily #perf { display: none !important; }
 .dly-hud { position: fixed; z-index: 5; left: 0; right: 0; top: 0; padding: calc(10px + env(safe-area-inset-top, 0px)) var(--side-r) 0 var(--side); display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: start; pointer-events: none; }
 .dly-score { justify-self: start; }
 .dly-score .lbl, .dly-right .lbl { font-size: 10px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
