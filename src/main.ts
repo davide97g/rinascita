@@ -19,6 +19,9 @@ import { makeTool } from './models/tools';
 import { makeRobot } from './models/robots';
 import { pull, push } from './sync';
 import { buildHome, buildFence, buildStation } from './props';
+import * as F from './fun';
+import { createFx } from './fx';
+import { TOON } from './trashView';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -98,6 +101,7 @@ const view = createTrashView(field, low);
 scene.add(view.root);
 const nature = createNature(field, low);
 scene.add(nature.root);
+const fx = createFx(scene);
 const home = buildHome();
 home.position.y = groundY(0, 0);
 scene.add(home);
@@ -395,6 +399,26 @@ function arrive(f: Flyer) {
     sfx.pop(t.tier);
     toolKick = Math.min(1, toolKick + 0.25 + t.tier * 0.1);
     gainAcc += f.kg;
+    // combo: pezzi uno dopo l'altro senza pause
+    combo++;
+    comboT = 1.4;
+    s.binBonus += f.kg * F.comboBonus(combo);
+    const fn = s.fun;
+    if (combo > fn.bestCombo) fn.bestCombo = combo;
+    comboShow();
+    if (combo === F.FRENZY_AT && frenzyCd <= 0) startFrenzy();
+    fn.counts[t.id] = (fn.counts[t.id] || 0) + 1;
+    const ups = F.addXp(fn, f.kg);
+    if (ups) levelUp();
+    for (const m of fn.missions) {
+      if (m.kind === 'kind' && m.ref === t.id) m.got++;
+      if (m.kind === 'kg') m.got += f.kg;
+      if (m.kind === 'big' && t.tier >= 3) m.got++;
+      if (m.kind === 'combo') m.got = Math.max(m.got, combo);
+    }
+    const st = F.STAR_STEPS(t.id);
+    if (st.includes(fn.counts[t.id])) sideNote('Album', `${t.name} ×${fn.counts[t.id]}`, '★'.repeat(F.stars(t.id, fn.counts[t.id])));
+    if (fov < 6 && t.tier >= 4) fov += 1.5 + t.tier * 0.5;
     const first = !s.seen.includes(t.id);
     if (first) s.seen.push(t.id);
     if (t.tier >= 4 || first) bigCard(t.name, f.kg, first);
@@ -404,7 +428,324 @@ function arrive(f: Flyer) {
     }
   } else if (Math.hypot(nz.x - P.x, nz.z - P.z) < 30) sfx.pop(Math.min(6, t.tier + 1));
 }
-let toolKick = 0, shake = 0;
+let toolKick = 0, shake = 0, fov = 0;
+
+// ---------- combo e frenesia ----------
+let combo = 0, comboT = 0, frenzy = 0, frenzyCd = 0, comboShown = 0;
+function comboShow() {
+  const el = $('combo');
+  el.hidden = combo < 3;
+  if (combo < 3) return;
+  $('comboN').textContent = '×' + combo;
+  $('comboW').textContent = F.comboWord(combo);
+  $('comboB').textContent = `+${Math.round(F.comboBonus(combo) * 100)}% crediti`;
+  if (combo !== comboShown) {
+    comboShown = combo;
+    el.classList.remove('bump');
+    void el.offsetWidth;
+    el.classList.add('bump');
+  }
+  el.classList.toggle('hot', combo >= 25);
+  el.classList.toggle('fire', combo >= F.FRENZY_AT);
+  for (const [n, w] of F.COMBO_TIERS) if (combo === n) {
+    banner(w, `combo ×${n}`);
+    sfx.treasureAppear();
+  }
+}
+function updateCombo(dt: number) {
+  if (comboT > 0) {
+    comboT -= dt;
+    $('comboT').style.width = Math.max(0, (comboT / 1.4) * 100) + '%';
+    if (comboT <= 0) {
+      if (combo >= 10) toast(`Combo ×${combo} finita · bonus nel cestino`);
+      combo = 0;
+      comboShow();
+    }
+  }
+  if (frenzy > 0) {
+    frenzy -= dt;
+    if (frenzy <= 0) {
+      document.body.classList.remove('frenzy');
+      frenzyCd = 25;
+    }
+  } else if (frenzyCd > 0) frenzyCd -= dt;
+}
+function startFrenzy() {
+  frenzy = 9;
+  document.body.classList.add('frenzy');
+  banner('SUPER ASPIRA!', 'portata ×1,5 · flusso ×2 per 9 secondi');
+  fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), 160, 1.2);
+  sfx.reborn();
+  fov += 8;
+}
+
+// ---------- livelli, missioni, trofei ----------
+let hop = 0;
+function levelUp() {
+  const fn = s.fun;
+  const reward = Math.max(5, G.gear(s).bin * 0.5) * G.creditMult(s);
+  s.kg += reward;
+  banner(`LIVELLO ${fn.level}!`, `${F.title(fn.level)} · +${fmtKg(reward)} crediti`);
+  fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 200, 1);
+  sfx.reborn();
+  hop = 1;
+  levelHud(true);
+}
+function levelHud(pop = false) {
+  const fn = s.fun;
+  $('lvN').textContent = String(fn.level);
+  $('lvT').textContent = F.title(fn.level);
+  $('lvBar').style.width = (Math.min(1, F.levelProgress(fn)) * 100).toFixed(1) + '%';
+  if (pop) {
+    $('lv').classList.remove('bump');
+    void $('lv').offsetWidth;
+    $('lv').classList.add('bump');
+  }
+}
+let mRng = 1;
+const rnd = () => ((mRng = (mRng * 16807) % 2147483647) / 2147483647);
+function fillMissions() {
+  const fn = s.fun;
+  mRng = 1 + fn.seq * 7919;
+  while (fn.missions.length < 3)
+    fn.missions.push(F.newMission(fn, { tier: G.gear(s).tier, zonesOpen: G.zonesOpen(field), zonePct: (z) => field.zonePct(z), bin: G.gear(s).bin, rnd }));
+}
+const doneAt = new Map<string, number>();
+function updateMissions() {
+  const fn = s.fun;
+  for (const m of fn.missions) if (m.kind === 'zone') m.got = Math.floor(field.zonePct(m.zone!) * 100);
+  for (const m of fn.missions) {
+    if (m.got >= m.target && !doneAt.has(m.id)) {
+      doneAt.set(m.id, now);
+      const c = m.reward * G.creditMult(s);
+      s.kg += c;
+      fn.missionsDone++;
+      sfx.treasure();
+      const el = document.querySelector<HTMLElement>(`[data-m="${m.id}"]`);
+      if (el) coinFly(el, 8);
+      toast(`Missione compiuta: ${m.text} · +${fmtKg(c)}`);
+      F.addXp(fn, m.reward * 0.5) && levelUp();
+    }
+  }
+  // le compiute restano 1,5 s in verde, poi arriva la prossima
+  const before = fn.missions.length;
+  fn.missions = fn.missions.filter((m) => !(doneAt.has(m.id) && now - doneAt.get(m.id)! > 1.5));
+  if (fn.missions.length < before) fillMissions();
+  renderMissions();
+}
+let missionSig = '';
+function renderMissions() {
+  const fn = s.fun;
+  const sig = fn.missions.map((m) => `${m.id}:${Math.floor(Math.min(m.got, m.target) * 100 / m.target)}:${doneAt.has(m.id)}`).join('|');
+  if (sig === missionSig) return;
+  missionSig = sig;
+  const box = $('missions');
+  for (const el of [...box.children] as HTMLElement[]) if (!fn.missions.some((m) => m.id === el.dataset.m)) el.remove();
+  for (const m of fn.missions) {
+    let d = box.querySelector<HTMLElement>(`[data-m="${m.id}"]`);
+    if (!d) {
+      d = document.createElement('div');
+      d.className = 'mis';
+      d.dataset.m = m.id;
+      d.innerHTML = `<div class="mt"></div><div class="bar"><i></i></div><div class="mr"></div>`;
+      (d.querySelector('.mt') as HTMLElement).textContent = m.text;
+      box.appendChild(d);
+    }
+    d.classList.toggle('done', doneAt.has(m.id));
+    (d.querySelector('i') as HTMLElement).style.width = Math.min(100, (m.got / m.target) * 100) + '%';
+    const unit = m.kind === 'kg' ? ' kg' : m.kind === 'zone' ? '%' : '';
+    (d.querySelector('.mr') as HTMLElement).textContent = doneAt.has(m.id) ? 'FATTO!' : `${Math.floor(Math.min(m.got, m.target)).toLocaleString('it-IT')}/${m.target.toLocaleString('it-IT')}${unit} · premio ${fmtKg(m.reward * G.creditMult(s))}`;
+  }
+}
+function sideNote(label: string, name: string, desc: string, icon = '★', cls = '') {
+  const el = document.createElement('div');
+  el.className = 'trophy ' + cls;
+  el.innerHTML = '<div class="ti"></div><div><div class="tl"></div><div class="tn"></div><div class="td"></div></div>';
+  (el.querySelector('.ti') as HTMLElement).textContent = icon;
+  (el.querySelector('.tl') as HTMLElement).textContent = label;
+  (el.querySelector('.tn') as HTMLElement).textContent = name;
+  (el.querySelector('.td') as HTMLElement).textContent = desc;
+  const box = $('trophies');
+  box.appendChild(el);
+  while (box.children.length > 3) box.firstElementChild!.remove();
+  setTimeout(() => el.remove(), 4200);
+}
+function trophies() {
+  const won = F.checkTrophies(s.fun, {
+    comboNow: combo, bots: BOTS.reduce((a, b) => a + G.botCount(s, b.id), 0), zonesOpen: G.zonesOpen(field),
+    worldPct: field.cleanedKg() / field.total0, tools: s.tools,
+  });
+  for (const t of won) {
+    sideNote('Trofeo sbloccato', t.name, t.desc, '🏆', 'gold');
+    sfx.upgrade();
+  }
+}
+/** Banner grande al centro (combo, livelli, traguardi di zona). */
+// Banner e cartellini al centro passano in coda: uno alla volta, mai sovrapposti.
+let centerBusy = 0;
+const centerQ: [() => void, number][] = [];
+function center(show: () => void, ms: number) {
+  const now = performance.now();
+  if (now >= centerBusy && !centerQ.length) {
+    centerBusy = now + ms;
+    show();
+    return;
+  }
+  if (centerQ.length < 3) centerQ.push([show, ms]);
+}
+function pumpCenter() {
+  if (!centerQ.length || performance.now() < centerBusy) return;
+  const [show, ms] = centerQ.shift()!;
+  centerBusy = performance.now() + ms;
+  show();
+}
+function banner(title: string, sub: string) {
+  center(() => showBanner(title, sub), 1700);
+}
+function showBanner(title: string, sub: string) {
+  const el = $('banner');
+  cardEl?.remove();
+  $('bnT').textContent = title;
+  $('bnS').textContent = sub;
+  el.hidden = false;
+  el.classList.remove('go');
+  void el.offsetWidth;
+  el.classList.add('go');
+  clearTimeout((banner as any).t);
+  (banner as any).t = setTimeout(() => (el.hidden = true), 2000);
+}
+/** Monete che volano da un elemento (o un punto) al contatore dei crediti. */
+function coinFly(from: HTMLElement | { x: number; y: number }, n: number) {
+  const r0 = from instanceof HTMLElement ? from.getBoundingClientRect() : { left: from.x, top: from.y, width: 0, height: 0 };
+  const r1 = $('cash').getBoundingClientRect();
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('div');
+    c.className = 'coin';
+    const x0 = r0.left + r0.width / 2 + (Math.random() - 0.5) * 40, y0 = r0.top + r0.height / 2 + (Math.random() - 0.5) * 20;
+    c.style.left = x0 + 'px';
+    c.style.top = y0 + 'px';
+    document.body.appendChild(c);
+    const dx = r1.left + r1.width / 2 - x0, dy = r1.top + r1.height / 2 - y0;
+    c.animate(
+      [{ transform: 'translate(-50%,-50%) scale(.6)' }, { transform: `translate(calc(-50% + ${dx * 0.3}px), calc(-50% + ${dy * 0.3 - 60}px)) scale(1.2)`, offset: 0.35 }, { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.7)` }],
+      { duration: 650 + i * 60, easing: 'cubic-bezier(.5,0,.6,1)' },
+    ).onfinish = () => {
+      c.remove();
+      $('cashChip').classList.remove('bump');
+      void $('cashChip').offsetWidth;
+      $('cashChip').classList.add('bump');
+      if (i % 2 === 0) sfx.pop(1);
+    };
+  }
+}
+/** Traguardi del 10% per zona. */
+function milestones() {
+  const fn = s.fun;
+  for (let z = 0; z < G.zonesOpen(field); z++) {
+    const p = Math.floor(field.zonePct(z) * 10);
+    const was = fn.milestones[z] ?? 0;
+    if (p > was) {
+      fn.milestones[z] = p;
+      if (p >= 1) {
+        banner(`${ZONES[z].name.toUpperCase()} ${p * 10}%`, p >= 10 ? 'zona completamente pulita!' : 'continua così');
+        fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), p >= 10 ? 300 : 90, p >= 10 ? 1.4 : 0.9);
+        sfx.reborn();
+      }
+    }
+  }
+}
+
+// ---------- rifiuto d'oro ----------
+type Gold = { mesh: THREE.Mesh; x: number; z: number; t: number; kind: number; flying: number };
+let gold: Gold | null = null, goldNext = q.has('gold') ? 2 : 35;
+function updateGold(dt: number, g: ReturnType<typeof G.gear>, on: boolean, cx: number, cz: number) {
+  goldNext -= dt;
+  if (!gold && goldNext <= 0) {
+    goldNext = 60 + Math.random() * 70;
+    const kinds = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier <= Math.min(4, g.tier));
+    const k = kinds[Math.floor(Math.random() * kinds.length)];
+    for (let tries = 0; tries < 12; tries++) {
+      const a = Math.random() * 6.28, r = 14 + Math.random() * 22 + g.radius;
+      const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+      if (zoneDist(x, z) > ZONES[G.zonesOpen(field) - 1].r - 3 || Math.hypot(x, z) > 740) continue;
+      const m = new THREE.Mesh(trashGeometry(k.t.id), fx.goldMat);
+      m.scale.setScalar(TOON[k.t.tier] * 1.4);
+      m.castShadow = true;
+      scene.add(m);
+      gold = { mesh: m, x, z, t: 0, kind: k.i, flying: -1 };
+      toast(`Un ${k.t.name} d’oro è comparso! Segui il raggio giallo`);
+      sfx.treasureAppear();
+      break;
+    }
+  }
+  if (!gold) {
+    fx.gold(null);
+    return;
+  }
+  gold.t += dt;
+  const y = groundY(gold.x, gold.z);
+  if (gold.flying >= 0) {
+    gold.flying += dt / 0.7;
+    const nz = toolModel!.nozzle.getWorldPosition(new THREE.Vector3());
+    const k = Math.min(1, gold.flying);
+    gold.mesh.position.lerpVectors(new THREE.Vector3(gold.x, y + 0.5, gold.z), nz, k * k);
+    gold.mesh.position.y += Math.sin(k * Math.PI) * 1.5;
+    gold.mesh.rotation.y += dt * 20;
+    gold.mesh.scale.setScalar(TOON[TRASH[gold.kind].tier] * 1.4 * (1 - k * 0.85));
+    if (k >= 1) {
+      const c = Math.max(10, G.gear(s).bin * 1.5) * G.creditMult(s);
+      s.kg += c;
+      s.fun.golden++;
+      for (const m of s.fun.missions) if (m.kind === 'gold') m.got++;
+      F.addXp(s.fun, c * 0.3) && levelUp();
+      bigCard(`${TRASH[gold.kind].name} d’oro!`, c, false);
+      const v = nz.clone().project(camera), r = canvas.getBoundingClientRect();
+      coinFly({ x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height }, 12);
+      fx.confetti(nz, 140, 1);
+      sfx.treasure();
+      scene.remove(gold.mesh);
+      gold = null;
+      fx.gold(null);
+    }
+    return;
+  }
+  const life = Math.max(0, Math.min(1, (60 - gold.t) / 5));
+  gold.mesh.position.set(gold.x, y + 0.5 + Math.sin(gold.t * 2.5) * 0.25, gold.z);
+  gold.mesh.rotation.y = gold.t * 1.8;
+  fx.gold(gold.mesh.position, life);
+  if (on && Math.hypot(gold.x - cx, gold.z - cz) < g.radius + 0.8) gold.flying = 0;
+  if (gold.t > 60) {
+    scene.remove(gold.mesh);
+    gold = null;
+    fx.gold(null);
+  }
+}
+
+// ---------- il cestino si vede: rifiuti che traboccano dal secchio di Bidino ----------
+const pile = new THREE.Group();
+{
+  const kinds = ['lattina', 'sacco', 'pacco', 'bottiglia', 'patatine', 'pizza', 'lattina2', 'bicchiere', 'sacco', 'prongles', 'pacco', 'scarpa', 'bottiglia2', 'nutolla'];
+  kinds.forEach((id, i) => {
+    const m = new THREE.Mesh(trashGeometry(id), trashMaterial);
+    const a = i * 2.4, r = 0.1 + (i % 4) * 0.07;
+    m.position.set(Math.cos(a) * r, 0.84 + Math.floor(i / 4) * 0.12, Math.sin(a) * r - 0.05);
+    m.rotation.set(Math.random() * 3, Math.random() * 6, Math.random() * 3);
+    m.userData.s = (id === 'sacco' || id === 'pacco' ? 0.55 : 1.2) / 0.5;
+    m.scale.setScalar(0);
+    pile.add(m);
+  });
+  bidino.body.add(pile);
+}
+function updatePile(dt: number) {
+  const k = Math.min(1, s.bin / G.gear(s).bin);
+  const n = pile.children.length;
+  pile.children.forEach((m, i) => {
+    const want = k * n > i + 0.3 ? m.userData.s : 0;
+    const cur = m.scale.x;
+    m.scale.setScalar(cur + (want - cur) * Math.min(1, dt * 12));
+  });
+  pile.rotation.y = Math.sin(now * 3) * 0.05 * k;
+}
 
 // ---------- robot ----------
 type Robo = { model: ReturnType<typeof makeRobot>; bot: Bot; zone: number; x: number; z: number; h: number; budget: number; rate: number; target: Item | null; wander: [number, number] | null; stuck: number; v: number };
@@ -528,6 +869,11 @@ const flowLoad = { v: 0 };
 let heavyHintAt = -99;
 function updatePlayer(dt: number) {
   const g = G.gear(s);
+  if (frenzy > 0) {
+    g.radius *= 1.5;
+    g.flow *= 2;
+    g.pull *= 2;
+  }
   let ix = 0, iz = 0;
   if (keys.has('w') || keys.has('arrowup')) iz -= 1;
   if (keys.has('s') || keys.has('arrowdown')) iz += 1;
@@ -580,8 +926,10 @@ function updatePlayer(dt: number) {
   dh = Math.atan2(Math.sin(dh), Math.cos(dh));
   P.h += dh * Math.min(1, dt * 10);
   const rt = root();
-  rt.position.set(P.x, groundY(P.x, P.z), P.z);
-  rt.rotation.y = P.h;
+  hop = Math.max(0, hop - dt * 1.6);
+  const hk = 1 - hop;
+  rt.position.set(P.x, groundY(P.x, P.z) + (hop > 0 ? Math.sin(hk * Math.PI) * 1.2 : 0), P.z);
+  rt.rotation.y = P.h + (hop > 0 ? hk * Math.PI * 2 : 0);
 
   // risucchio
   const on = sucking();
@@ -631,6 +979,13 @@ function updatePlayer(dt: number) {
     }
   }
   updateBin(dt, g.bin);
+  {
+    const cx = P.x + Math.sin(P.h) * g.radius * 0.45, cz = P.z + Math.cos(P.h) * g.radius * 0.45;
+    updateGold(dt, g, on && !full, cx, cz);
+    const nzp = toolModel ? toolModel.nozzle.getWorldPosition(_v2) : _v2.set(P.x, 1, P.z);
+    fx.setSwirl(on && !full, _v.set(cx, groundY(cx, cz), cz), nzp, g.radius, frenzy > 0);
+  }
+  updatePile(dt);
   flowLoad.v += ((mine / Math.max(1, g.flow)) - flowLoad.v) * Math.min(1, dt * 6);
   setSuck(on, flowLoad.v, Math.min(1, TOOLS.findIndex((t) => t.id === s.tool) / (TOOLS.length - 1)));
   toolKick *= Math.exp(-dt * 8);
@@ -656,6 +1011,9 @@ function updateBin(dt: number, cap: number) {
     unloadFl += dt;
     if (unloadFl > 0.12) {
       unloadFl = 0;
+      const from = new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z);
+      const back = new THREE.Vector3((Math.random() - 0.5) * 5.4, 1.9, -2.6).applyAxisAngle(new THREE.Vector3(0, 1, 0), st.group.rotation.y).add(st.group.position);
+      fx.bale(from, back, 0.6 + Math.min(2.5, Math.log10(cap + 1) * 0.5));
       sfx.pop(1 + Math.floor(Math.random() * 3));
       dust(new THREE.Vector3(st.x + (Math.random() - 0.5) * 5, groundY(st.x, st.z) + 2, st.z + (Math.random() - 0.5) * 3), 0.6, 2);
     }
@@ -694,6 +1052,11 @@ function finishUnload() {
   if (unloadGot > 0) {
     sfx.upgrade();
     bigCard('Scaricato!', unloadGot, false);
+    s.fun.unloads++;
+    for (const m of s.fun.missions) if (m.kind === 'unload') m.got++;
+    const r = canvas.getBoundingClientRect();
+    coinFly({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, 10);
+    fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1, P.z), 50, 0.7);
     save();
   }
   unloadGot = 0;
@@ -728,6 +1091,12 @@ function updateCamera(dt: number) {
     shake *= Math.exp(-dt * 6);
   }
   camera.lookAt(cam.target);
+  const wantFov = 55 + fov + (frenzy > 0 ? 6 : 0);
+  if (Math.abs(camera.fov - wantFov) > 0.05) {
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 6);
+    camera.updateProjectionMatrix();
+  }
+  fov *= Math.exp(-dt * 3);
   // ombre attorno a Bidino, agganciate ai texel (niente tremolio)
   const half = Math.min(90, 26 + g.radius * 1.6) * (1 + cam.lift * 2);
   const sc = sun.shadow.camera;
@@ -787,6 +1156,9 @@ function floater(x: number, y: number, text: string, big = false) {
 }
 let cardEl: HTMLElement | null = null;
 function bigCard(name: string, kg: number, first: boolean) {
+  center(() => showCard(name, kg, first), 1300);
+}
+function showCard(name: string, kg: number, first: boolean) {
   cardEl?.remove();
   const el = document.createElement('div');
   el.className = 'card-pop';
@@ -876,9 +1248,9 @@ function affordable() {
 }
 
 // ---------- shop ----------
-type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'mappa';
+type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'album' | 'trofei' | 'mappa';
 let tab: Tab = 'attrezzi';
-const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['mappa', 'Mappa']];
+const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
 function toggleShop() {
   if ($('shop').hidden) openShop();
   else closeShop();
@@ -897,7 +1269,7 @@ $('shop').addEventListener('click', (e) => e.target === $('shop') && closeShop()
 let paneSig = '';
 function renderShop(force: boolean) {
   $('shopCash').textContent = fmtKg(s.kg);
-  const sig = tab + '|' + JSON.stringify([s.tool, s.tools, s.tracks, s.bots, s.perks, s.zoneSel, G.zonesOpen(field)]) + '|' + Math.floor(Math.log10(s.kg + 1) * 20);
+  const sig = tab + '|' + JSON.stringify([s.tool, s.tools, s.tracks, s.bots, s.perks, s.zoneSel, G.zonesOpen(field), s.fun.trophies.length, tab === 'album' ? s.fun.counts : 0]) + '|' + Math.floor(Math.log10(s.kg + 1) * 20);
   if (!force && sig === paneSig) {
     // aggiorna solo i bottoni (abilitati o no)
     document.querySelectorAll<HTMLButtonElement>('#pane [data-cost]').forEach((b) => (b.disabled = s.kg < Number(b.dataset.cost)));
@@ -970,7 +1342,11 @@ function renderShop(force: boolean) {
           if (G.buyTool(s, t)) {
             wasOwn ? sfx.tab() : sfx.upgrade();
             equip();
-            if (!wasOwn) toast(`${t.name} in mano!`);
+            if (!wasOwn) {
+              banner(t.name.toUpperCase(), `forza ${t.tier} · portata ${t.radius} m · cestino ${fmtKg(t.bin)}`);
+              fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 220, 1.1);
+              hop = 1;
+            }
             save();
           } else sfx.cantAfford();
         },
@@ -1010,12 +1386,44 @@ function renderShop(force: boolean) {
         on: () => {
           if (G.buyBot(s, b, s.zoneSel)) {
             sfx.buy();
+            for (const m of s.fun.missions) if (m.kind === 'bot') m.got++;
+            fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1, P.z), 60, 0.8);
             syncRobots(true);
             save();
           } else sfx.cantAfford();
         },
       });
     });
+  } else if (tab === 'album') {
+    const fn = s.fun;
+    const got = TRASH.filter((t) => fn.counts[t.id]).length;
+    note(`Album dei rifiuti: ${got}/${TRASH.length} trovati. Stelle a 10, 100 e 1000 pezzi (meno per i colossi).`);
+    const grid = document.createElement('div');
+    grid.className = 'album';
+    for (const t of TRASH) {
+      const n = fn.counts[t.id] || 0;
+      const d = document.createElement('div');
+      d.className = 'alb' + (n ? '' : ' no');
+      d.innerHTML = '<div class="pic"></div><div class="an"></div><div class="st"></div><div class="ac"></div>';
+      (d.querySelector('.pic') as HTMLElement).style.backgroundImage = `url(${thumb('trash', t.id)})`;
+      (d.querySelector('.an') as HTMLElement).textContent = n ? t.name : '???';
+      (d.querySelector('.st') as HTMLElement).textContent = '★'.repeat(F.stars(t.id, n)) + '☆'.repeat(3 - F.stars(t.id, n));
+      (d.querySelector('.ac') as HTMLElement).textContent = n ? `×${n.toLocaleString('it-IT')} · forza ${t.tier}` : `forza ${t.tier}`;
+      grid.appendChild(d);
+    }
+    pane.appendChild(grid);
+  } else if (tab === 'trofei') {
+    const fn = s.fun;
+    note(`Trofei: ${fn.trophies.length}/${F.TROPHIES.length} · livello ${fn.level} (${F.title(fn.level)}) · combo migliore ×${fn.bestCombo} · scarichi ${fn.unloads} · rifiuti d’oro ${fn.golden} · missioni ${fn.missionsDone}`);
+    for (const t of F.TROPHIES) {
+      const has = fn.trophies.includes(t.id);
+      const d = document.createElement('div');
+      d.className = 'trow' + (has ? '' : ' no');
+      d.innerHTML = '<div class="ti">★</div><div><b></b><span></span></div>';
+      (d.querySelector('b') as HTMLElement).textContent = t.name;
+      (d.querySelector('span') as HTMLElement).textContent = t.desc;
+      pane.appendChild(d);
+    }
   } else if (tab === 'bonus') {
     for (const p of PERKS) {
       const own = G.hasPerk(s, p.id), open = G.zonesOpen(field) > p.needZone;
@@ -1109,7 +1517,7 @@ function drawMap() {
 // ---------- miniature dei modelli per lo shop ----------
 const thumbs = new Map<string, string>();
 let thumbR: THREE.WebGLRenderer | null = null;
-function thumb(kind: 'tool' | 'robot', id: string): string {
+function thumb(kind: 'tool' | 'robot' | 'trash', id: string): string {
   const key = kind + id;
   const got = thumbs.get(key);
   if (got) return got;
@@ -1125,7 +1533,7 @@ function thumb(kind: 'tool' | 'robot', id: string): string {
     const dl = new THREE.DirectionalLight(0xffffff, 2.5);
     dl.position.set(2, 3, 4);
     sc.add(dl);
-    const obj = kind === 'tool' ? makeTool(id).group : makeRobot(id).group;
+    const obj = kind === 'tool' ? makeTool(id).group : kind === 'robot' ? makeRobot(id).group : new THREE.Mesh(trashGeometry(id), trashMaterial);
     sc.add(obj);
     obj.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
@@ -1215,6 +1623,7 @@ function checkZones() {
 }
 
 // ---------- ciclo ----------
+let funAt = 0;
 let started = false, last = performance.now(), hudAt = 0, saveAt = 0, pushAt = 0, workAt = 0, dirtyAt = 0, robotSyncAt = 0;
 function frame(t: number) {
   requestAnimationFrame(frame);
@@ -1224,6 +1633,7 @@ function frame(t: number) {
   now += dt;
   if (started) {
     s.play += dt;
+    updateCombo(dt);
     updatePlayer(dt);
     updateRobots(dt);
     if (now - robotSyncAt > 1) {
@@ -1241,6 +1651,7 @@ function frame(t: number) {
   }
   updateFlyers(dt);
   updatePuffs(dt);
+  fx.update(dt);
   updateCamera(dt);
   view.update(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7);
   if (field.dirty.size && now - dirtyAt > 0.2) {
@@ -1255,6 +1666,18 @@ function frame(t: number) {
     hudAt = now;
     hud();
     checkZones();
+    updateMissions();
+    levelHud();
+    pumpCenter();
+    if (now - funAt > 1) {
+      funAt = now;
+      trophies();
+      milestones();
+      fx.life(P.x, P.z, (x, z) => {
+        const c = cellOf(x, z);
+        return c >= 0 && field.cellZone[c] >= 0 && field.cellClean(c) >= 0.85;
+      });
+    }
     setLife(Math.min(1, field.zonePct(Math.max(0, zoneAt(P.x, P.z))) * 1.1));
     if (gainAcc > 0 && now - gainAt > 0.3) {
       gainAt = now;
@@ -1331,6 +1754,9 @@ async function boot() {
   }
   cam.yaw = P.h + Math.PI;
   knownOpen = G.zonesOpen(field);
+  for (let z = 0; z < ZONES.length; z++) s.fun.milestones[z] = Math.max(s.fun.milestones[z] ?? 0, Math.floor(field.zonePct(z) * 10));
+  fillMissions();
+  levelHud();
   terrain.refreshAll();
   field.dirty.clear();
   equip();

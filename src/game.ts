@@ -2,11 +2,14 @@
 // Il mondo (cosa è stato raccolto) vive in Field; qui c'è l'economia.
 import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONES, type Bot, type Tier, type Tool, type Track } from './data';
 import { Field } from './field';
+import { freshFun, type Fun } from './fun';
 
 export type State = {
   v: 2;
   kg: number; // crediti spendibili
   bin: number; // kg nel cestino di Bidino (diventano crediti quando li scarichi)
+  binBonus: number; // crediti extra delle combo, pagati allo scarico
+  fun: Fun; // livelli, missioni, trofei, album
   total: number; // kg raccolti in tutto (anche dai robot)
   tool: string; // attrezzo in mano
   tools: string[]; // attrezzi comprati
@@ -27,7 +30,7 @@ const KEY = 'trashme-save-v2';
 export function fresh(): State {
   const now = Date.now();
   return {
-    v: 2, kg: 0, bin: 0, total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], zoneSel: 0,
+    v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], zoneSel: 0,
     pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
   };
 }
@@ -37,7 +40,11 @@ export function loadLocal(): State | null {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw) as State;
-      if (s && s.v === 2) return Object.assign(fresh(), s);
+      if (s && s.v === 2) {
+        const st = Object.assign(fresh(), s);
+        st.fun = Object.assign(freshFun(), s.fun || {});
+        return st;
+      }
     }
   } catch {}
   return null;
@@ -109,9 +116,11 @@ export function stash(s: State, kg: number) {
 /** Scarica fino a `kg` dal cestino: ritorna i crediti guadagnati. */
 export function unload(s: State, kg: number) {
   const k = Math.min(kg, s.bin);
+  const bonus = s.bin > 0 ? s.binBonus * (k / s.bin) : 0;
   s.bin -= k;
-  if (s.bin < 1e-6) s.bin = 0;
-  const c = k * creditMult(s);
+  s.binBonus -= bonus;
+  if (s.bin < 1e-6) s.bin = s.binBonus = 0;
+  const c = (k + bonus) * creditMult(s);
   s.kg += c;
   return c;
 }

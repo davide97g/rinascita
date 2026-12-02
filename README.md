@@ -9,6 +9,11 @@ Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespu
 - Cestino: quello che aspiri va nel cestino di Bidino (capienza per attrezzo + potenziamento "Cestino più grande").
   Pieno = non aspira più: si scarica nell'anello di un'isola ecologica (rifugio + ~55 sparse a metà di ogni anello, faro
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
+- Gamification: livelli con titoli (xp = kg), combo con parole crescenti e bonus crediti fino a +60%, frenesia
+  "SUPER ASPIRA!" a combo 80 (portata ×1,5, flusso ×2 per 9 s), 3 missioni a rotazione con premio, rifiuti d'oro
+  (ogni 1-2 min, fascio dorato, 60 s per prenderli), 27 trofei, album dei 28 rifiuti con stelle, traguardi ogni 10%
+  di zona. Animazioni: coriandoli, vortice del risucchio, balle allo scarico, monete che volano ai crediti, mucchio
+  di rifiuti sopra Bidino, farfalle e uccelli dove è pulito, salto di Bidino e FOV a ogni colpo grosso.
 - Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
@@ -25,7 +30,7 @@ Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespu
 
 Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?offline` niente server, `?give=1e6`,
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
-`?at=x,z`, `?touch` pad del telefono, `?low`.
+`?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s.
 
 ## Codice
 
@@ -36,5 +41,6 @@ Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?of
 - `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk, `src/nature.ts` la rinascita
 - `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `tools.ts`, `robots.ts`
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
+- `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
 - `src/old/` la vecchia versione idle (riferimento)
