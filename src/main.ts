@@ -24,6 +24,7 @@ import { buildHome, buildFence, buildStation } from './props';
 import * as F from './fun';
 import { createFx } from './fx';
 import { TOON } from './trashView';
+import { CMP_STEPS, comparisons, placeOf } from './compare';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -806,6 +807,21 @@ function showBanner(title: string, sub: string) {
   el.classList.add('go');
   clearTimeout((banner as any).t);
   (banner as any).t = setTimeout(() => (el.hidden = true), 2000);
+}
+/** Confronti col mondo vero: a ogni soglia di tonnellate raccolte, "come il Brasile in un'ora". */
+type Cmp = { t: number; s: string };
+const cmpList = (): Cmp[] => ((s.fun as any).cmp ??= []);
+function worldCompare() {
+  const t = s.total / 1000;
+  let step = -1;
+  for (const x of CMP_STEPS) if (t >= x) step = x;
+  const list = cmpList();
+  if (step < 0 || (list.length && list[list.length - 1].t >= step)) return;
+  const phrase = comparisons(step, list.slice(-5).map((c) => placeOf(c.s)))[0];
+  list.push({ t: step, s: phrase });
+  // un salvataggio vecchio che arriva già lontano festeggia solo l'ultima soglia
+  banner(`${fmtKg(step * 1000)} raccolti`, phrase);
+  sfx.upgrade();
 }
 /** Monete che volano da un elemento (o un punto) al contatore dei crediti. */
 function coinFly(from: HTMLElement | { x: number; y: number }, n: number) {
@@ -1738,6 +1754,18 @@ function renderShop(force: boolean) {
       pane.appendChild(r);
     });
     note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
+    if (s.total >= 50) {
+      note(`Nel mondo vero, finora: ${comparisons(s.total / 1000).slice(0, 2).map((c) => c.charAt(0).toLowerCase() + c.slice(1)).join(', o ')}.`);
+      for (const c of cmpList().slice().reverse()) {
+        const r = document.createElement('div');
+        r.className = 'zrow';
+        r.innerHTML = `<div><span></span><small></small></div>`;
+        (r.querySelector('span') as HTMLElement).textContent = c.s;
+        (r.querySelector('small') as HTMLElement).textContent = fmtKg(c.t * 1000);
+        pane.appendChild(r);
+      }
+      note('Rifiuti urbani prodotti in un anno: World Bank, What a Waste 2.0; Italia: ISPRA 2025.');
+    }
     const reset = document.createElement('button');
     reset.className = 'ghost warn';
     reset.textContent = 'Ricomincia da capo';
@@ -1991,6 +2019,7 @@ function frame(t: number) {
       funAt = now;
       trophies();
       milestones();
+      worldCompare();
       fx.life(P.x, P.z, (x, z) => {
         const c = cellOf(x, z);
         return c >= 0 && field.cellZone[c] >= 0 && field.cellClean(c) >= 0.85;
