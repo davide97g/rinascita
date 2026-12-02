@@ -2,7 +2,7 @@
 // già nella posa in cui il rifiuto giace a terra. Il gioco aggiunge solo l'imbardata casuale.
 // Origine: centro della base, appoggiata a y = 0. Unità: metri.
 import * as THREE from 'three';
-import { PI, part, bake, rbox, box, cyl, sphere, torus, lathe, xf, type Xf } from './kit';
+import { PI, part, bake, flipWinding, rbox, box, cyl, sphere, torus, capsule, cone, lathe, xf, type Xf } from './kit';
 import { atlas, uvOf } from './brands';
 import { TRASH } from '../data';
 
@@ -102,7 +102,11 @@ function warpParts(parts: Parts, f: (p: THREE.Vector3) => void, deg = 40): Parts
 function T(parts: Parts, t: Xf): Parts {
   const o = xf(new THREE.Object3D(), t);
   o.updateMatrix();
-  for (const g of parts) g.applyMatrix4(o.matrix);
+  const mirror = o.matrix.determinant() < 0;
+  for (const g of parts) {
+    g.applyMatrix4(o.matrix);
+    if (mirror) flipWinding(g);
+  }
   return parts;
 }
 /** Colore per vertice in funzione della posizione (sovrascrive). */
@@ -192,6 +196,63 @@ function finish(parts: Parts, seed: number, w: Parameters<typeof weather>[2] = {
 const prof = (ys: number[], r: (y: number) => number): [number, number][] => ys.map((y) => [r(y), y]);
 const range = (a: number, b: number, n: number) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
 const L = (pts: [number, number][], seg: number) => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(Math.max(x, 1e-4), y)), seg);
+
+type V3t = [number, number, number];
+/** Tubo morbido attraverso dei punti (cavi, manubri, tubi). */
+const tb = (pts: V3t[], r: number, seg = 16, rs = 6, closed = false) =>
+  new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new V3(...p)), closed), seg, r, rs, closed);
+/** Asta dritta da a a b (cilindro orientato). */
+function rod(a: V3t, b: V3t, r: number, color: number, seg = 6): G {
+  const A = new V3(...a), B = new V3(...b);
+  const dir = B.clone().sub(A);
+  const len = dir.length();
+  dir.normalize();
+  const ref = Math.abs(dir.z) < 0.9 ? new V3(0, 0, 1) : new V3(1, 0, 0);
+  const x = new V3().crossVectors(dir, ref).normalize();
+  const z = new V3().crossVectors(x, dir);
+  const m = new THREE.Matrix4().makeBasis(x, dir, z).setPosition(A.add(B).multiplyScalar(0.5));
+  const g = part(cyl(r, r, len, seg), color);
+  g.applyMatrix4(m);
+  return g;
+}
+/** Orienta una parte piana (faccia +z, u verso +x) con centro c, asse u e normale n. */
+function orient(g: G, c: V3t, u: V3t, n: V3t): G {
+  const U = new V3(...u).normalize(), N = new V3(...n).normalize();
+  const Vv = new V3().crossVectors(N, U).normalize();
+  U.crossVectors(Vv, N).normalize();
+  g.applyMatrix4(new THREE.Matrix4().makeBasis(U, Vv, N).setPosition(...c));
+  return g;
+}
+/** Sotto-rettangolo di un'etichetta (i-esima di una griglia nx×ny, riga 0 in alto). */
+function subUv(key: string, i: number, nx: number, ny: number): [number, number, number, number] {
+  const [u0, v0, u1, v1] = uvOf(key);
+  const cx = i % nx, cy = Math.floor(i / nx);
+  const du = (u1 - u0) / nx, dv = (v1 - v0) / ny;
+  const m = 0.004;
+  return [u0 + cx * du + m * du, v1 - (cy + 1) * dv + m * dv, u0 + (cx + 1) * du - m * du, v1 - cy * dv - m * dv];
+}
+/** Uv di una geometria piana normalizzate 0..1 sul suo rettangolo in xy (ShapeGeometry ha uv = coordinate). */
+function uvFit(g: G): G {
+  g.computeBoundingBox();
+  const bb = g.boundingBox!, uv = g.attributes.uv as THREE.BufferAttribute, pos = g.attributes.position;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) - bb.min.x) / (bb.max.x - bb.min.x), (pos.getY(i) - bb.min.y) / (bb.max.y - bb.min.y));
+  return g;
+}
+
+/** Copia con le facce girate (per lamine sottili viste dai due lati). */
+function backFace(g: G): G {
+  const b = g.clone();
+  const pos = b.attributes.position as THREE.BufferAttribute, nor = b.attributes.normal as THREE.BufferAttribute;
+  for (const a of [pos, nor, b.attributes.color as THREE.BufferAttribute, b.attributes.uv as THREE.BufferAttribute])
+    for (let k = 0; k < a.count; k += 3)
+      for (let c = 0; c < a.itemSize; c++) {
+        const t = a.getComponent(k + 1, c);
+        a.setComponent(k + 1, c, a.getComponent(k + 2, c));
+        a.setComponent(k + 2, c, t);
+      }
+  for (let k = 0; k < nor.count; k++) nor.setXYZ(k, -nor.getX(k), -nor.getY(k), -nor.getZ(k));
+  return b;
+}
 
 // ---------------------------------------------------------------- colori ricorrenti
 const ALU = 0xc9ced5, ALU_D = 0x9da4ad, CHROME = 0xdfe4ea, RUBBER = 0x2a2b2f, CARD = 0xc79a62, GLASS_D = 0x2f4656;
@@ -1573,6 +1634,1286 @@ function mInsegna(): G {
   return finish(T(parts, { r: [-PI / 2 + 0.06, 0.3, 0] }), 39, { dirt: 0.3, ao: 0.25 });
 }
 
+// ---------------------------------------------------------------- varietà: ingombranti (tier 3)
+/** Ruota a raggi da bici, asse x, centro nell'origine. */
+function spokedWheel(r: number, tyre: number, n: number, rim: number, hubW = 0.1): Parts {
+  const parts: Parts = [
+    part(torus(r, tyre, 5, 30), RUBBER, { r: [0, PI / 2, 0] }),
+    part(torus(r - tyre - 0.006, 0.009, 4, 30), rim, { r: [0, PI / 2, 0], s: [1, 1, 1.6] }),
+    part(cyl(0.022, 0.022, hubW, 10), ALU_D, { r: [0, 0, PI / 2] }),
+  ];
+  const rr = r - tyre - 0.012;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * PI * 2, sx = i % 2 ? 1 : -1;
+    parts.push(rod([sx * hubW * 0.4, Math.sin(a) * 0.02, Math.cos(a) * 0.02], [0, Math.sin(a + 0.25) * rr, Math.cos(a + 0.25) * rr], 0.0022, 0xc4c9cf, 3));
+  }
+  return parts;
+}
+
+function mBici(): G {
+  const cel = 0x7fcfbf, celD = 0x5fb3a3, black = 0x1d1f22;
+  const RA: V3t = [0, 0.34, -0.5], FA: V3t = [0, 0.34, 0.53], BB: V3t = [0, 0.27, -0.07], ST: V3t = [0, 0.8, -0.23], HT: V3t = [0, 0.83, 0.33], HB: V3t = [0, 0.68, 0.38];
+  const add = (a: V3t, b: V3t): V3t => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const parts: Parts = [
+    rod(ST, HT, 0.016, cel, 8),
+    rod(BB, HB, 0.021, cel, 8),
+    rod(BB, add(ST, [0, 0.04, -0.012]), 0.017, cel, 8),
+    rod(add(HB, [0, -0.03, 0.012]), add(HT, [0, 0.05, -0.012]), 0.022, celD, 8),
+    // forcella e congiunzioni
+    part(tb([add(HB, [0.035, 0, 0]), [0.05, 0.52, 0.47], add(FA, [0.05, 0, 0])], 0.011, 8, 6), cel),
+    part(tb([add(HB, [-0.035, 0, 0]), [-0.05, 0.52, 0.47], add(FA, [-0.05, 0, 0])], 0.011, 8, 6), cel),
+    part(cyl(0.03, 0.03, 0.08, 12), celD, { p: BB, r: [0, 0, PI / 2] }),
+    // reggisella, sella
+    rod(ST, [0, 0.93, -0.27], 0.012, ALU, 8),
+    part(warp(rbox(0.15, 0.045, 0.27, 0.02, 2), (p) => {
+      const k = p.z > 0 ? 1 - 0.62 * (p.z / 0.135) : 1;
+      p.x *= k;
+      p.y += 0.012 * (p.z / 0.135) ** 2;
+    }, 50), black, { p: [0, 0.955, -0.26], r: [0.05, 0, 0] }),
+    // attacco manubrio e piega
+    rod(add(HT, [0, 0.04, -0.01]), [0, 0.93, 0.37], 0.014, ALU, 8),
+    rod([0, 0.93, 0.37], [0, 0.935, 0.45], 0.013, ALU, 8),
+    rod([-0.21, 0.935, 0.45], [0.21, 0.935, 0.45], 0.012, black, 8),
+  ];
+  for (const sx of [-1, 1]) {
+    parts.push(part(tb([[sx * 0.21, 0.935, 0.45], [sx * 0.21, 0.945, 0.53], [sx * 0.21, 0.87, 0.57], [sx * 0.21, 0.8, 0.52], [sx * 0.21, 0.8, 0.45]], 0.012, 14, 6), black));
+    // leve dei freni
+    parts.push(part(rbox(0.03, 0.09, 0.03, 0.01, 1), 0x30343a, { p: [sx * 0.2, 0.9, 0.55], r: [0.4, 0, 0] }));
+    // foderi e pendenti
+    parts.push(rod(add(BB, [sx * 0.035, 0, 0]), add(RA, [sx * 0.06, 0, 0]), 0.009, cel, 6));
+    parts.push(rod(add(ST, [sx * 0.022, -0.03, 0]), add(RA, [sx * 0.06, 0, 0]), 0.008, cel, 6));
+    // pedivelle e pedali (sfasate)
+    const a = sx > 0 ? 0.7 : 0.7 + PI;
+    const pe: V3t = [sx * 0.1, BB[1] - Math.cos(a) * 0.17, BB[2] + Math.sin(a) * 0.17];
+    parts.push(rod([sx * 0.09, BB[1], BB[2]], pe, 0.01, ALU, 6));
+    parts.push(part(rbox(0.09, 0.02, 0.07, 0.006, 1), 0x2b2b2b, { p: [pe[0] + sx * 0.05, pe[1], pe[2]] }));
+  }
+  // freni a pinza
+  parts.push(part(rbox(0.07, 0.03, 0.03, 0.008, 1), ALU_D, { p: [0, 0.67, 0.43] }));
+  parts.push(part(rbox(0.07, 0.03, 0.03, 0.008, 1), ALU_D, { p: [0, 0.7, -0.32] }));
+  // corona, pignoni, catena caduta che penzola
+  parts.push(part(cyl(0.1, 0.1, 0.006, 28), ALU, { p: [0.07, BB[1], BB[2]], r: [0, 0, PI / 2] }));
+  parts.push(part(torus(0.1, 0.006, 4, 28), 0x6a7078, { p: [0.074, BB[1], BB[2]], r: [0, PI / 2, 0] }));
+  parts.push(part(cyl(0.05, 0.05, 0.04, 14), 0x8a9097, { p: [0.065, RA[1], RA[2]], r: [0, 0, PI / 2] }));
+  parts.push(part(tb([[0.075, BB[1] + 0.1, BB[2]], [0.075, RA[1] + 0.05, RA[2]], [0.075, RA[1] - 0.04, RA[2] - 0.03], [0.08, 0.1, -0.3], [0.08, 0.13, -0.12], [0.075, BB[1] - 0.1, BB[2]]], 0.005, 30, 4, true), 0x3b3d42));
+  // borraccia nel portaborraccia
+  parts.push(part(capsule(0.035, 0.13, 2), 0xf2f2f2, { p: [0, 0.5, 0.15], r: [-0.81, 0, 0] }));
+  parts.push(part(cyl(0.018, 0.022, 0.03, 8), 0x1e8a7a, { p: [0, 0.57, 0.23], r: [-0.81, 0, 0] }));
+  // scritta sul tubo obliquo (due lati) e sul tubo orizzontale
+  const dU: V3t = [0, HB[1] - BB[1], HB[2] - BB[2]];
+  const mid: V3t = [0, (BB[1] + HB[1]) / 2 + 0.03, (BB[2] + HB[2]) / 2 + 0.03];
+  parts.push(orient(decal('bianchetti', 0.34, 0.055, {}), [0.0215, mid[1], mid[2]], dU, [1, 0, 0]));
+  parts.push(orient(decal('bianchetti', 0.34, 0.055, {}), [-0.0215, mid[1], mid[2]], [0, -dU[1], -dU[2]], [-1, 0, 0]));
+  // ruote: la posteriore dritta, l'anteriore a "patatina"
+  parts.push(...T(spokedWheel(0.34, 0.016, 16, ALU, 0.12), { p: RA }));
+  const fw = spokedWheel(0.34, 0.015, 16, ALU, 0.1);
+  warpParts(fw, (p) => {
+    const a = Math.atan2(p.y, p.z);
+    p.x += 0.07 * Math.sin(2 * a) * (Math.hypot(p.y, p.z) / 0.34);
+  }, 50);
+  parts.push(...T(fw, { p: FA }));
+  // ruggine sui foderi
+  parts.push(...rust(0.02, 501, { p: [0.0175, 0.45, -0.15], r: [0, PI / 2, 0] }));
+  // sdraiata sul fianco
+  return finish(T(parts, { r: [0, 0, PI / 2 - 0.1] }), 501, { dirt: 0.25, ao: 0.2 });
+}
+
+function mMaterasso(): G {
+  const W = 0.85, H = 0.2, Lm = 1.9;
+  const fab = 0xeeeae0;
+  const pf = (p: THREE.Vector3) => {
+    const nx = (2 * p.x) / W, nz = (2 * p.z) / Lm, ny = (2 * p.y) / H;
+    const k = Math.max(0, 1 - nx ** 8) * Math.max(0, 1 - nz ** 8);
+    if (ny > 0.5) p.y += 0.03 * k;
+    else if (ny < -0.5) p.y -= 0.01 * k;
+    // fianchi bombati
+    p.x += Math.sign(p.x) * 0.02 * Math.max(0, 1 - ny * ny) * Math.min(1, Math.abs(nx) * 1.2);
+    p.z += Math.sign(p.z) * 0.02 * Math.max(0, 1 - ny * ny) * Math.min(1, Math.abs(nz) * 1.2);
+  };
+  const body = part(warp(new THREE.BoxGeometry(W, H, Lm, 6, 2, 18), pf, 50), fab);
+  const top = new THREE.PlaneGeometry(W - 0.03, Lm - 0.03, 6, 18);
+  top.rotateX(-PI / 2);
+  top.translate(0, H / 2 + 0.002, 0);
+  const quilt = part(warp(top, pf, 50), 0xffffff, {}, uvOf('materasso'));
+  const parts: Parts = [body, quilt];
+  // bordini in alto e in basso
+  const rect = (y: number): V3t[] => {
+    const a = W / 2 + 0.005, b = Lm / 2 + 0.005, out: V3t[] = [];
+    for (const [x, z] of [[a, -b + 0.06], [a, b - 0.06], [a - 0.02, b - 0.02], [a - 0.06, b], [-a + 0.06, b], [-a + 0.02, b - 0.02], [-a, b - 0.06], [-a, -b + 0.06], [-a + 0.02, -b + 0.02], [-a + 0.06, -b], [a - 0.06, -b], [a - 0.02, -b + 0.02]] as const) out.push([x, y, z]);
+    return out;
+  };
+  parts.push(part(tb(rect(H / 2), 0.012, 60, 5, true), 0x6f86a8));
+  parts.push(part(tb(rect(-H / 2), 0.012, 60, 5, true), 0x6f86a8));
+  // maniglie di stoffa sul fianco lungo
+  for (const z of [-0.45, 0.45]) parts.push(part(tb([[W / 2 + 0.01, -0.03, z - 0.08], [W / 2 + 0.05, -0.01, z], [W / 2 + 0.01, -0.03, z + 0.08]], 0.012, 8, 5), 0x6f86a8));
+  // etichetta "non rimuovere" che pende
+  parts.push(decal('permaflop', 0.1, 0.1, { p: [-W / 2 - 0.03, -0.07, -0.75], r: [0, -PI / 2, 0.15] }));
+  // macchie e strappo con la molla che esce
+  const R0 = rng(502);
+  for (let i = 0; i < 3; i++) parts.push(spot(0.07 + R0() * 0.07, 503 + i, i ? 0xd9c48a : 0xcfb070, { p: [(R0() - 0.5) * 0.4, H / 2 + 0.035, -0.6 + i * 0.45], r: [-PI / 2, 0, R0() * 3] }));
+  parts.push(spot(0.07, 510, 0x3b2f25, { p: [0.18, H / 2 + 0.036, 0.25], r: [-PI / 2, 0, 0.4] }));
+  parts.push(part(sphere(0.05, 8, 6), 0xf0d68a, { p: [0.18, H / 2 + 0.03, 0.25], s: [1.2, 0.4, 0.8] }));
+  const helix: THREE.Vector3[] = [];
+  for (let i = 0; i <= 36; i++) {
+    const a = i * 0.65;
+    helix.push(new V3(0.18 + Math.cos(a) * 0.035 + i * 0.0015, H / 2 - 0.02 + i * 0.006, 0.25 + Math.sin(a) * 0.035));
+  }
+  parts.push(part(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 54, 0.004, 4), 0xb9c0c7));
+  // un'estremità piegata all'insù, il centro che si affloscia
+  warpParts(parts, (p) => {
+    const z0 = 0.35, R = 1.1;
+    if (p.z > z0) {
+      const th = (p.z - z0) / R, cy = H / 2 + R, d = cy - p.y;
+      p.z = z0 + d * Math.sin(th);
+      p.y = cy - d * Math.cos(th);
+    }
+    p.y -= 0.03 * Math.cos((p.z / Lm) * PI) * Math.max(0, 1 - (p.x / W) ** 2);
+  }, 50);
+  return finish(T(parts, { r: [0, 0, 0.02] }), 502, { dirt: 0.25, ao: 0.25, tint: 0x8a7650 });
+}
+
+function mCarrello(): G {
+  const wire = 0xb7bec6, blue = 0x1f4fa8;
+  const parts: Parts = [];
+  // cestello: angoli in basso (b) e in alto (t), dietro (z-) e davanti (z+)
+  const yb = 0.5, yt = 1.0;
+  const bz0 = -0.28, bz1 = 0.42, tz0 = -0.46, tz1 = 0.46, bx = 0.21, tx = 0.28;
+  const P = (sx: number, u: number, v: number): V3t => {
+    // u lungo z (0 dietro → 1 davanti), v in altezza
+    const zb = bz0 + (bz1 - bz0) * u, zt = tz0 + (tz1 - tz0) * u;
+    const x = sx * (bx + (tx - bx) * v);
+    return [x, yb + (yt - yb) * v, zb + (zt - zb) * v];
+  };
+  const R = 0.0045;
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i <= 9; i++) parts.push(rod(P(sx, i / 9, 0), P(sx, i / 9, 1), R, wire, 4));
+    for (let j = 0; j < 5; j++) parts.push(rod(P(sx, 0, j / 4), P(sx, 1, j / 4), R, wire, 4));
+  }
+  // davanti e dietro (il dietro è la sponda basculante)
+  for (const u of [0, 1]) {
+    for (let i = 0; i <= 6; i++) {
+      const k = -1 + (2 * i) / 6;
+      const a = P(1, u, 0), b = P(1, u, 1);
+      parts.push(rod([a[0] * k, a[1], a[2]], [b[0] * k, b[1], b[2]], R, wire, 4));
+    }
+    for (let j = 0; j < 5; j++) {
+      const a = P(1, u, j / 4);
+      parts.push(rod([-a[0], a[1], a[2]], a, R, wire, 4));
+    }
+  }
+  // fondo
+  for (let i = 0; i <= 6; i++) {
+    const x = -bx + (2 * bx * i) / 6;
+    parts.push(rod([x, yb, bz0], [x, yb, bz1], R, wire, 4));
+  }
+  for (let j = 1; j < 6; j++) {
+    const z = bz0 + ((bz1 - bz0) * j) / 6;
+    parts.push(rod([-bx, yb, z], [bx, yb, z], R, wire, 4));
+  }
+  // bordo superiore spesso
+  const c = [P(-1, 0, 1), P(1, 0, 1), P(1, 1, 1), P(-1, 1, 1)];
+  for (let i = 0; i < 4; i++) parts.push(rod(c[i], c[(i + 1) % 4], 0.009, wire, 6));
+  // telaio: montanti posteriori, base a U, ripiano sotto
+  for (const sx of [-1, 1]) {
+    parts.push(part(tb([[sx * 0.27, 1.06, -0.56], [sx * 0.26, 0.9, -0.5], [sx * 0.24, 0.5, -0.38], [sx * 0.24, 0.16, -0.34]], 0.012, 12, 6), wire));
+    parts.push(rod([sx * 0.24, 0.16, -0.34], [sx * 0.15, 0.13, 0.48], 0.012, wire, 6));
+    parts.push(rod([sx * 0.2, 0.3, -0.3], P(sx, 0.4, 0), 0.008, wire, 5));
+    parts.push(rod([sx * 0.18, 0.15, 0.35], P(sx, 1, 0), 0.008, wire, 5));
+    parts.push(rod([sx * 0.28, 1.0, -0.46], [sx * 0.27, 1.06, -0.56], 0.01, wire, 5));
+  }
+  parts.push(rod([-0.15, 0.13, 0.48], [0.15, 0.13, 0.48], 0.012, wire, 6));
+  for (let i = 0; i < 5; i++) parts.push(rod([-0.2 + i * 0.1, 0.17, -0.3], [-0.12 + i * 0.06, 0.14, 0.44], 0.004, wire, 4));
+  // ruote piroettanti
+  for (const [x, z] of [[-0.22, -0.32], [0.22, -0.32], [-0.13, 0.45], [0.13, 0.45]] as const) {
+    parts.push(part(rbox(0.04, 0.07, 0.05, 0.01, 1), 0x8a9097, { p: [x, 0.1, z] }));
+    parts.push(part(cyl(0.05, 0.05, 0.035, 14), 0x2a2b2f, { p: [x, 0.05, z - 0.02], r: [0, 0, PI / 2] }));
+    parts.push(part(cyl(0.02, 0.02, 0.04, 8), 0xc9ced5, { p: [x, 0.05, z - 0.02], r: [0, 0, PI / 2] }));
+  }
+  // maniglione di plastica con la scritta, gettoniera
+  parts.push(part(rbox(0.6, 0.05, 0.05, 0.02, 2), blue, { p: [0, 1.065, -0.575] }));
+  parts.push(decal('essebunga', 0.36, 0.045, { p: [0, 1.065, -0.6015], r: [0, PI, 0] }));
+  parts.push(decal('essebunga', 0.36, 0.045, { p: [0, 1.065, -0.5485] }));
+  parts.push(part(rbox(0.09, 0.06, 0.06, 0.01, 1), 0xf2c300, { p: [0.18, 1.02, -0.54] }));
+  parts.push(part(cyl(0.012, 0.012, 0.03, 8), 0x8a9097, { p: [0.18, 1.0, -0.505], r: [PI / 2, 0, 0] }));
+  // seggiolino ribaltabile
+  parts.push(part(rbox(0.42, 0.012, 0.2, 0.006, 1), blue, { p: [0, 0.98, -0.36], r: [0.25, 0, 0] }));
+  // dentro: un sacco nero e una lattina
+  parts.push(...T(bag(511, 0.2), { p: [0.02, yb + 0.01, 0.1], r: [0, 0.4, 0.15] }));
+  parts.push(...T(can({ R: 0.033, H: 0.122, key: 'moca_can', seed: 512, dent: 0.006, seg: 12 }), { p: [-0.1, yb + 0.034, -0.12], r: [0, 0.3, PI / 2] }));
+  // rovesciato su un fianco
+  return finish(T(parts, { r: [0.05, 0.0, PI / 2 - 0.16] }), 511, { dirt: 0.2, ao: 0.2 });
+}
+
+function mValigia(): G {
+  const shell = 0xf08a24, shellD = 0xd8761a, lining = 0x3c4f6e;
+  const W = 0.44, Lz = 0.68, Hs = 0.12;
+  // mezzo guscio con l'apertura in alto (y = 0) e le nervature sotto
+  const half = (inner: number): Parts => {
+    const g: Parts = [part(rbox(W, Hs, Lz, 0.045, 2), shell, { p: [0, -Hs / 2, 0] })];
+    for (let i = 0; i < 4; i++) g.push(part(rbox(0.035, 0.012, Lz - 0.08, 0.005, 1), shellD, { p: [-0.135 + i * 0.09, -Hs - 0.002, 0] }));
+    g.push(part(new THREE.PlaneGeometry(W - 0.03, Lz - 0.03), inner, { p: [0, 0.001, 0], r: [-PI / 2, 0, 0] }));
+    for (const sx of [-1, 1]) {
+      g.push(part(box(0.016, 0.014, Lz + 0.004), 0x2b2d31, { p: [sx * (W / 2 - 0.006), -0.004, 0] }));
+      g.push(part(box(W - 0.02, 0.014, 0.016), 0x2b2d31, { p: [0, -0.004, sx * (Lz / 2 - 0.006)] }));
+    }
+    return g;
+  };
+  const sticker = (i: number, t: Xf) => part(new THREE.PlaneGeometry(0.1, 0.1), 0xffffff, t, subUv('stickers', i, 2, 2));
+  const base = half(lining);
+  // cinghie incrociate, vestiti, asciugamano che scavalca il bordo
+  base.push(part(box(0.03, 0.006, Lz), 0x1d2a40, { p: [0, 0.006, 0], r: [0, 0.55, 0] }));
+  base.push(part(box(0.03, 0.006, Lz), 0x1d2a40, { p: [0, 0.006, 0], r: [0, -0.55, 0] }));
+  base.push(part(puff(rbox(0.3, 0.05, 0.26, 0.02, 2), 0.3, 0.05, 0.26, 0.15), 0xd84a5a, { p: [-0.02, 0.02, -0.14], r: [0, 0.3, 0] }));
+  base.push(part(puff(rbox(0.26, 0.05, 0.2, 0.02, 2), 0.26, 0.05, 0.2, 0.15), 0xf2f0e8, { p: [-0.06, 0.045, 0.16], r: [0, -0.2, 0.05] }));
+  base.push(part(tb([[-0.12, 0.07, 0.0], [-0.05, 0.08, 0.04], [0.0, 0.075, 0.1], [0.05, 0.06, 0.12]], 0.02, 10, 6), 0x2f8f6a));
+  base.push(part(warp(new THREE.PlaneGeometry(0.22, 0.46, 2, 10), (p) => {
+    const s = 0.46 * (0.5 - p.y / 0.46), z = p.x;
+    const e = W / 2 + 0.012;
+    let x: number, y: number;
+    if (s < 0.24) (x = e - 0.24 + s), (y = 0.065 + 0.01 * Math.sin(s * 30));
+    else {
+      const a = Math.min(PI / 2, (s - 0.24) / 0.05);
+      x = e + 0.03 * Math.sin(a);
+      y = 0.065 - 0.03 * (1 - Math.cos(a)) - Math.max(0, s - 0.24 - 0.05 * PI / 2);
+    }
+    p.set(x, y, z + 0.06 + 0.01 * Math.sin(s * 14));
+  }, 60), 0x58b7d8));
+  // manico telescopico estratto, maniglie, ruote piroettanti, targhetta
+  for (const sx of [-1, 1]) base.push(rod([sx * 0.09, -0.05, -Lz / 2 - 0.005], [sx * 0.09, -0.05, -Lz / 2 - 0.42], 0.009, 0x9aa1a8, 8));
+  base.push(part(rbox(0.22, 0.04, 0.035, 0.015, 2), 0x2b2d31, { p: [0, -0.05, -Lz / 2 - 0.43] }));
+  base.push(part(rbox(0.16, 0.035, 0.025, 0.01, 1), 0x2b2d31, { p: [0.0, -0.065, -Lz / 2 - 0.006] }));
+  base.push(part(rbox(0.025, 0.035, 0.16, 0.01, 1), 0x2b2d31, { p: [W / 2 + 0.006, -0.06, -0.12] }));
+  for (const sx of [-1, 1]) {
+    base.push(part(rbox(0.05, 0.035, 0.05, 0.01, 1), 0x2b2d31, { p: [sx * (W / 2 - 0.04), -0.06, Lz / 2 + 0.02] }));
+    base.push(part(cyl(0.022, 0.022, 0.02, 10), 0x1b1c1f, { p: [sx * (W / 2 - 0.04), -0.06, Lz / 2 + 0.055], r: [0, 0, PI / 2] }));
+  }
+  base.push(decal('samsorite', 0.12, 0.03, { p: [0, -0.072, -Lz / 2 - 0.02], r: [0, PI, 0] }));
+  base.push(sticker(0, { p: [W / 2 + 0.0015, -0.06, 0.12], r: [0, PI / 2, 0.2] }));
+  base.push(sticker(1, { p: [0.05, -0.06, Lz / 2 + 0.0015], r: [0, 0, -0.15] }));
+  // coperchio aperto e appoggiato a terra (cerniera sul lato lungo sinistro): fodera con la rete, adesivi sul bordo
+  const lid = half(0x34465f);
+  lid.push(part(rbox(W - 0.08, 0.01, Lz * 0.45, 0.004, 1), 0x2a3448, { p: [0, 0.004, -Lz * 0.2] }));
+  lid.push(part(box(W - 0.08, 0.004, 0.012), 0xc9ced5, { p: [0, 0.01, 0.02] }));
+  lid.push(sticker(2, { p: [-0.08, -Hs - 0.0105, -0.12], r: [PI / 2, 0, 0.3] }));
+  lid.push(sticker(3, { p: [0.1, -Hs - 0.0105, 0.15], r: [PI / 2, 0, -0.2] }));
+  lid.push(decal('samsorite', 0.14, 0.035, { p: [0.0, -Hs - 0.0105, -0.28], r: [PI / 2, 0, 0] }));
+  // aperto oltre la verticale, appoggiato indietro: si vedono il guscio, le nervature e gli adesivi
+  T(lid, { p: [-W / 2, 0, 0] });
+  T(lid, { r: [0, 0, -(PI - 1.75)] });
+  T(lid, { p: [-W / 2, 0, 0] });
+  return finish(T([...base, ...lid], { r: [0, 0, 0.0] }), 520, { dirt: 0.2, ao: 0.25 });
+}
+
+function mVernice(): G {
+  const R = 0.15, H = 0.27, paintC = 0x2e9c4f;
+  const seg = 28;
+  const wall = crease(L([[0.0001, 0.004], [R - 0.012, 0.0], [R - 0.004, 0.004], [R, 0.016], [R, 0.03], [R + 0.004, 0.034], [R + 0.004, 0.04], [R + 0.006, H - 0.05], [R + 0.01, H - 0.045], [R + 0.01, H - 0.04], [R + 0.012, H - 0.006], [R + 0.004, H], [R - 0.003, H - 0.004], [R - 0.002, 0.02], [0.0001, 0.02]], seg), 45);
+  const parts: Parts = [
+    part(wall, 0xcdd2d6),
+    // dentro: vernice rimasta sul fondo e sulle pareti
+    part(crease(L([[R - 0.004, H - 0.03], [R - 0.004, 0.025], [0.0001, 0.024]], seg), 45), paintC),
+    // etichetta avvolta
+    part(L([[R + 0.0075, 0.05], [R + 0.0098, H - 0.055]], seg), 0xffffff, {}, uvOf('bolfix')),
+    part(torus(R + 0.008, 0.005, 5, seg), 0xb6bcc2, { p: [0, H - 0.003, 0], r: [PI / 2, 0, 0] }),
+  ];
+  // colature di vernice lungo il fianco
+  const R0 = rng(530);
+  for (let i = 0; i < 7; i++) {
+    const a = -0.6 + R0() * 1.2, l = 0.03 + R0() * 0.12;
+    const r = R + 0.009;
+    parts.push(part(tb([[Math.sin(a) * (r + 0.004), H - 0.004, Math.cos(a) * (r + 0.004)], [Math.sin(a) * r, H - 0.04, Math.cos(a) * r], [Math.sin(a) * r, H - 0.04 - l, Math.cos(a) * r]], 0.0045, 4, 5), paintC));
+    parts.push(part(sphere(0.007, 6, 4), paintC, { p: [Math.sin(a) * r, H - 0.04 - l, Math.cos(a) * r] }));
+  }
+  // manico a filo con impugnatura
+  for (const sx of [-1, 1]) parts.push(part(cyl(0.018, 0.018, 0.012, 10), 0xa9b0b6, { p: [sx * (R + 0.012), H - 0.05, 0], r: [0, 0, PI / 2] }));
+  const bail: V3t[] = [];
+  for (let i = 0; i <= 10; i++) {
+    const a = (i / 10) * PI;
+    bail.push([-Math.cos(a) * (R + 0.016), H - 0.05 + Math.sin(a) * 0.04, -Math.sin(a) * 0.22]);
+  }
+  parts.push(part(tb(bail, 0.0035, 20, 4), 0x8a9097));
+  parts.push(part(cyl(0.012, 0.012, 0.09, 8), 0x1b1c1f, { p: [0, H - 0.01, -0.22], r: [0, 0, PI / 2] }));
+  // secchio sdraiato, bocca verso +x
+  T(parts, { r: [0, 0, -PI / 2] });
+  T(parts, { p: [-0.12, R + 0.012, 0] });
+  // pozza di vernice davanti alla bocca, coperchio rovesciato lì vicino
+  const pool = warp(new THREE.CircleGeometry(1, 24), (p) => {
+    const a = Math.atan2(p.y, p.x), r = Math.hypot(p.x, p.y);
+    const k = 0.75 + noise3(Math.cos(a) * 1.5, Math.sin(a) * 1.5, 0, 531) * 0.5;
+    p.x *= k * 0.38;
+    p.y *= k * 0.26;
+    p.z = 0.006 * (1 - r * r);
+  }, 70);
+  parts.push(part(pool, paintC, { p: [0.4, 0.003, 0.0], r: [-PI / 2, 0, 0] }));
+  parts.push(part(cyl(R + 0.01, R + 0.01, 0.016, seg), 0xcdd2d6, { p: [0.12, 0.008, 0.36] }));
+  parts.push(part(new THREE.CircleGeometry(R - 0.005, seg), paintC, { p: [0.12, 0.0165, 0.36], r: [-PI / 2, 0, 0] }));
+  return finish(parts, 530, { dirt: 0.2, ao: 0.2 });
+}
+
+function mVentilatore(): G {
+  const white = 0xf1efe8, blade = 0x4fa8e0;
+  const Rg = 0.23, poleH = 1.0;
+  const parts: Parts = [
+    // base tonda zavorrata con i tasti
+    part(crease(L([[0.0001, 0.05], [0.13, 0.05], [0.165, 0.03], [0.175, 0.0], [0.0001, 0.0]], 24), 40), white),
+    part(cyl(0.03, 0.035, 0.08, 12), white, { p: [0, 0.09, 0] }),
+    part(cyl(0.017, 0.017, poleH, 10), 0xd5d8dc, { p: [0, poleH / 2 + 0.1, 0] }),
+    part(cyl(0.024, 0.024, 0.04, 12), 0x9aa1a8, { p: [0, 0.6, 0] }),
+  ];
+  for (let i = 0; i < 4; i++) parts.push(part(rbox(0.035, 0.022, 0.045, 0.008, 1), i === 1 ? 0x2a8fd4 : 0xcfd3d8, { p: [-0.06 + i * 0.04, 0.05, 0.095], r: [-0.3, 0, 0] }));
+  // testa: motore dietro, griglia a cupola, pale
+  const head: Parts = [
+    part(crease(L([[0.0001, -0.2], [0.05, -0.19], [0.075, -0.15], [0.08, -0.08], [0.06, -0.04], [0.03, -0.02]], 18), 40), white, { r: [PI / 2, 0, 0] }),
+    part(rbox(0.06, 0.08, 0.08, 0.02, 1), white, { p: [0, -0.06, -0.1] }),
+  ];
+  const dome = (r: number, front: number) => front * 0.07 * (1 - (r / Rg) ** 2) + (front > 0 ? 0.01 : -0.01);
+  for (const f of [1, -1]) {
+    for (const rr of f > 0 ? [0.07, 0.13, 0.18] : [0.09, 0.17]) head.push(part(torus(rr, 0.0028, 3, 28), white, { p: [0, 0, dome(rr, f)] }));
+    const n = f > 0 ? 18 : 12;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * PI * 2, pts: V3t[] = [];
+      for (const rr of [0.03, 0.1, 0.17, Rg]) pts.push([Math.cos(a) * rr, Math.sin(a) * rr, dome(rr, f)]);
+      head.push(part(tb(pts, 0.0025, 5, 3), white));
+    }
+  }
+  head.push(part(torus(Rg, 0.013, 5, 36), white));
+  head.push(part(cyl(0.035, 0.035, 0.02, 14), white, { p: [0, 0, 0.085], r: [PI / 2, 0, 0] }));
+  head.push(part(new THREE.CircleGeometry(0.034, 14), 0xffffff, { p: [0, 0, 0.096] }, uvOf('imetto')));
+  // pale
+  const bs = new THREE.Shape();
+  bs.moveTo(0.03, -0.015);
+  bs.bezierCurveTo(0.1, -0.07, 0.2, -0.05, 0.19, 0.02);
+  bs.bezierCurveTo(0.18, 0.07, 0.08, 0.05, 0.03, 0.015);
+  bs.closePath();
+  for (let i = 0; i < 3; i++) {
+    const g = part(new THREE.ShapeGeometry(bs, 6), blade, { r: [0.35, 0, 0] });
+    g.rotateZ((i / 3) * PI * 2 + 0.4);
+    g.translate(0, 0, 0.01);
+    head.push(g, backFace(g));
+  }
+  head.push(part(cyl(0.03, 0.03, 0.04, 12), 0x7fb5d6, { p: [0, 0, 0.0], r: [PI / 2, 0, 0] }));
+  // giunto inclinabile sul palo
+  // la testa ha il collo rotto: pende in avanti e di lato
+  T(head, { r: [0.75, 0.3, 0.1] });
+  T(head, { p: [0, poleH + 0.16, 0.08] });
+  parts.push(...head, part(rbox(0.05, 0.08, 0.05, 0.012, 1), white, { p: [0, poleH + 0.1, -0.02], r: [0.5, 0, 0] }));
+  // cavo
+  parts.push(part(tb([[0, 0.03, -0.15], [0.08, 0.01, -0.3], [0.25, 0.005, -0.38], [0.36, 0.005, -0.3]], 0.005, 16, 4), 0x2b2b2b));
+  return finish(T(parts, { r: [0.06, 0, -0.04] }), 540, { dirt: 0.2, ao: 0.2 });
+}
+
+// ---------------------------------------------------------------- varietà: ingombranti (tier 4)
+/** Uv tutte sul pixel bianco (estrusioni e forme hanno uv in metri, fuori dall'atlante). */
+function noUv(g: G): G {
+  const uv = g.attributes.uv as THREE.BufferAttribute | undefined;
+  if (uv) for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5);
+  return g;
+}
+/** Profilo laterale (s in avanti, y in alto) estruso in larghezza: lunghezza lungo z, larghezza lungo x. */
+function sideExtrude(pts: [number, number][], width: number, bevel: number, curve = 8): G {
+  const sh = new THREE.Shape();
+  sh.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+  sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.001, width - 2 * bevel), bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: curve });
+  g.translate(0, 0, -(width - 2 * bevel) / 2);
+  g.rotateY(-PI / 2);
+  return noUv(g);
+}
+/** Curva liscia per sideExtrude (Catmull-Rom campionata). */
+function smoothPts(pts: [number, number][], n: number): [number, number][] {
+  const c = new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  return c.getPoints(n).map((p) => [p.x, p.y]);
+}
+
+function mLavastoviglie(): G {
+  const W = 0.6, H = 0.85, D = 0.58;
+  const inox = 0xc9ced3, side = 0xe6e7e9, cav = 0xa9b1b9;
+  const R0 = rng(550);
+  const parts: Parts = [
+    // carcassa aperta davanti: fianchi, cielo, fondo, schiena, zoccolo
+    part(box(0.025, H - 0.1, D), side, { p: [-W / 2 + 0.0125, H / 2 + 0.05, 0] }),
+    part(box(0.025, H - 0.1, D), side, { p: [W / 2 - 0.0125, H / 2 + 0.05, 0] }),
+    part(rbox(W, 0.03, D, 0.01, 1), side, { p: [0, H - 0.015, 0] }),
+    part(box(W - 0.05, 0.02, D), cav, { p: [0, 0.11, 0] }),
+    part(box(W - 0.05, H - 0.12, 0.02), cav, { p: [0, H / 2 + 0.05, -D / 2 + 0.01] }),
+    part(box(W, 0.1, D - 0.04), 0x3a3f45, { p: [0, 0.05, -0.02] }),
+    // vasca: pareti interne più scure
+    part(new THREE.PlaneGeometry(D - 0.03, H - 0.16), cav, { p: [-W / 2 + 0.026, H / 2 + 0.05, 0], r: [0, PI / 2, 0] }),
+    part(new THREE.PlaneGeometry(D - 0.03, H - 0.16), cav, { p: [W / 2 - 0.026, H / 2 + 0.05, 0], r: [0, -PI / 2, 0] }),
+    part(new THREE.PlaneGeometry(W - 0.05, D - 0.03), 0x9aa2ab, { p: [0, H - 0.031, 0], r: [PI / 2, 0, 0] }),
+    // braccio irroratore e filtro
+    part(rbox(0.46, 0.02, 0.05, 0.008, 1), 0x8a9299, { p: [0, 0.14, 0], r: [0, 0.6, 0] }),
+    part(cyl(0.05, 0.05, 0.03, 14), 0x6f777f, { p: [0, 0.135, 0] }),
+    // etichetta energetica sul fianco
+    decal('energia', 0.12, 0.18, { p: [W / 2 + 0.0012, 0.6, 0.12], r: [0, PI / 2, 0.04] }),
+  ];
+  // cestello: fondo a griglia, bordi e punte; piatti in piedi o tazze capovolte
+  const rack = (y: number, z: number, plates: boolean): Parts => {
+    const g: Parts = [];
+    const rw = W - 0.08, rd = D - 0.06;
+    for (let i = 0; i <= 6; i++) g.push(rod([-rw / 2 + (rw * i) / 6, 0, -rd / 2], [-rw / 2 + (rw * i) / 6, 0, rd / 2], 0.0035, 0x8d97a3, 4));
+    for (let j = 0; j <= 5; j++) g.push(rod([-rw / 2, 0, -rd / 2 + (rd * j) / 5], [rw / 2, 0, -rd / 2 + (rd * j) / 5], 0.0035, 0x8d97a3, 4));
+    for (const sx of [-1, 1]) {
+      g.push(rod([sx * rw / 2, 0.1, -rd / 2], [sx * rw / 2, 0.1, rd / 2], 0.005, 0x8d97a3, 4));
+      g.push(rod([-rw / 2, 0.1, sx * rd / 2], [rw / 2, 0.1, sx * rd / 2], 0.005, 0x8d97a3, 4));
+      for (let k = 0; k < 4; k++) g.push(rod([sx * rw / 2, 0, -rd / 2 + (rd * k) / 3], [sx * rw / 2, 0.1, -rd / 2 + (rd * k) / 3], 0.0035, 0x8d97a3, 4));
+      // rotelle
+      for (const zz of [-1, 1]) g.push(part(cyl(0.018, 0.018, 0.012, 8), 0x3a3f45, { p: [sx * (rw / 2 + 0.006), -0.01, zz * (rd / 2 - 0.04)], r: [0, 0, PI / 2] }));
+    }
+    if (plates) {
+      for (let i = 0; i < 7; i++) {
+        if (i === 4) continue;
+        const pl = part(crease(L([[0.0001, 0.006], [0.07, 0.006], [0.1, 0.014], [0.115, 0.022], [0.115, 0.026], [0.1, 0.019], [0.07, 0.011], [0.0001, 0.011]], 12), 40), 0xf6f5f0, { p: [-0.16 + i * 0.055, 0.115, -0.04], r: [PI / 2 - 0.15, 0, 0] });
+        paint(pl, (p) => (Math.hypot(p.x - (-0.16 + i * 0.055), p.y - 0.115) > 0.1 ? 0x2f6fb8 : 0xf6f5f0));
+        g.push(pl);
+      }
+      for (let k = 0; k < 4; k++) g.push(rod([-0.2 + k * 0.13, 0, 0.12], [-0.2 + k * 0.13, 0.08, 0.12], 0.003, 0x8d97a3, 4));
+    } else {
+      const cup = crease(L([[0.0001, 0.0], [0.03, 0.0], [0.038, 0.06], [0.04, 0.08], [0.036, 0.08], [0.034, 0.06], [0.026, 0.004], [0.0001, 0.004]], 10), 40);
+      for (let i = 0; i < 6; i++) {
+        const c = i % 3 === 2 ? 0xd94a3a : 0xf3f1ea;
+        g.push(part(cup, c, { p: [-0.18 + (i % 3) * 0.16, 0.085, -0.12 + Math.floor(i / 3) * 0.16], r: [PI, 0, 0] }));
+      }
+      // bicchiere caduto
+      g.push(part(cyl(0.032, 0.028, 0.11, 12, true), 0xcfe3ea, { p: [0.12, 0.035, 0.12], r: [PI / 2, 0.4, 0] }));
+    }
+    return T(g, { p: [0, y, z] });
+  };
+  parts.push(...rack(0.53, 0.0, false));
+  // cestello di sotto tirato fuori sulla porta
+  parts.push(...rack(0.16, 0.34, true));
+  // porta aperta orizzontale: cerniera in basso davanti
+  const door: Parts = [
+    part(rbox(W - 0.01, 0.045, 0.7, 0.012, 1), 0xd7dce1, { p: [0, -0.0225, 0.35] }),
+    part(new THREE.PlaneGeometry(W - 0.08, 0.6), 0xaeb6be, { p: [0, 0.0005, 0.33], r: [-PI / 2, 0, 0] }),
+    // vaschetta detersivo con lo sportellino aperto
+    part(rbox(0.14, 0.02, 0.09, 0.008, 1), 0x7f8890, { p: [0.1, 0.01, 0.38] }),
+    part(rbox(0.13, 0.006, 0.08, 0.004, 1), 0x8f989f, { p: [0.1, 0.05, 0.44], r: [1.2, 0, 0] }),
+    part(cyl(0.025, 0.025, 0.012, 12), 0x5f6870, { p: [-0.12, 0.006, 0.42] }),
+    // frontalino comandi in cima alla porta (ora davanti) e la maniglia
+    part(rbox(W - 0.01, 0.06, 0.09, 0.01, 1), inox, { p: [0, -0.03, 0.73] }),
+    decal('bosh', 0.5, 0.0625, { p: [0, -0.03, 0.776] }),
+    part(rbox(0.3, 0.01, 0.03, 0.005, 1), 0x1d1f22, { p: [0, 0.002, 0.72] }),
+  ];
+  for (let i = 0; i < 6; i++) door.push(part(box(0.02, 0.003, 0.012), i === 2 ? 0x2fd36a : 0x1d1f22, { p: [-0.12 + i * 0.05, 0.004, 0.73] }));
+  T(door, { p: [0, 0.12, D / 2] });
+  parts.push(...door);
+  // guarnizione nera attorno al vano
+  for (const sx of [-1, 1]) parts.push(part(box(0.012, H - 0.16, 0.012), 0x1d1f22, { p: [sx * (W / 2 - 0.03), H / 2 + 0.05, D / 2 - 0.006] }));
+  parts.push(part(box(W - 0.06, 0.012, 0.012), 0x1d1f22, { p: [0, H - 0.04, D / 2 - 0.006] }));
+  // tubi dietro
+  parts.push(part(tb([[0.2, 0.15, -D / 2], [0.25, 0.08, -D / 2 - 0.1], [0.1, 0.012, -D / 2 - 0.25], [-0.2, 0.012, -D / 2 - 0.3]], 0.012, 18, 6), 0x8a9097));
+  parts.push(part(tb([[-0.2, 0.1, -D / 2], [-0.22, 0.03, -D / 2 - 0.08], [-0.35, 0.012, -D / 2 - 0.12], [-0.45, 0.012, -D / 2]], 0.01, 14, 6), 0x3b6fb6));
+  // ruggine sul fondo e sul fianco
+  for (let i = 0; i < 5; i++) parts.push(...rust(0.02 + R0() * 0.03, 551 + i, { p: [-W / 2 - 0.0015, 0.15 + R0() * 0.2, (R0() - 0.5) * 0.4], r: [0, -PI / 2, R0() * 3] }));
+  // ammaccatura sul cielo
+  warpParts(parts, (p) => {
+    const e = Math.exp(-((p.x - 0.12) ** 2) / 0.01 - ((p.z + 0.05) ** 2) / 0.02);
+    if (p.y > H - 0.05) p.y -= 0.03 * e;
+  }, 35);
+  return finish(T(parts, { r: [0, 0, 0.02] }), 550, { dirt: 0.3, ao: 0.3 });
+}
+
+function mArmadio(): G {
+  const W = 1.0, H = 2.0, D = 0.58, t = 0.022;
+  const white = 0xf0ede6, birch = 0xd9bf8f, birchD = 0xc4a676;
+  const R0 = rng(560);
+  const parts: Parts = [
+    part(box(t, H, D), white, { p: [-W / 2 + t / 2, H / 2 + 0.06, 0] }),
+    part(box(t, H, D), white, { p: [W / 2 - t / 2, H / 2 + 0.06, 0] }),
+    part(box(W, t, D), white, { p: [0, H + 0.06 - t / 2, 0] }),
+    part(box(W - 2 * t, t, D), white, { p: [0, 0.06 + t / 2, 0] }),
+    part(box(W - 2 * t, H - 2 * t, 0.006), 0xe6e0d4, { p: [0, H / 2 + 0.06, -D / 2 + 0.003] }),
+    part(box(W, 0.06, 0.04), white, { p: [0, 0.03, D / 2 - 0.05] }),
+    // ripiano alto con una scatola, asta appendiabiti
+    part(box(W - 2 * t, t, D - 0.02), white, { p: [0, H - 0.3, 0] }),
+    part(rbox(0.36, 0.2, 0.34, 0.01, 1), CARD, { p: [-0.2, H - 0.3 + 0.11, 0.0], r: [0, 0.2, 0] }),
+    rod([-W / 2 + t, H - 0.38, 0.0], [W / 2 - t, H - 0.38, 0.0], 0.012, CHROME, 10),
+    // cassetti in basso: uno tirato fuori, con i calzini
+    part(box(W - 2 * t, t, D - 0.02), white, { p: [0, 0.42, 0] }),
+    part(rbox(W - 0.06, 0.15, 0.02, 0.004, 1), birch, { p: [0, 0.32, D / 2 - 0.02] }),
+    part(rbox(0.12, 0.015, 0.02, 0.006, 1), CHROME, { p: [0, 0.34, D / 2 + 0.002] }),
+  ];
+  const drawer: Parts = [
+    part(rbox(W - 0.06, 0.15, 0.02, 0.004, 1), birch, { p: [0, 0, D / 2 - 0.02] }),
+    part(rbox(0.12, 0.015, 0.02, 0.006, 1), CHROME, { p: [0, 0.02, D / 2 + 0.002] }),
+    part(box(W - 0.1, 0.012, D - 0.08), white, { p: [0, -0.06, 0] }),
+    part(box(0.012, 0.12, D - 0.08), white, { p: [-W / 2 + 0.05, 0, 0] }),
+    part(box(0.012, 0.12, D - 0.08), white, { p: [W / 2 - 0.05, 0, 0] }),
+    part(box(W - 0.1, 0.12, 0.012), white, { p: [0, 0, -D / 2 + 0.05] }),
+  ];
+  for (let i = 0; i < 6; i++) drawer.push(part(sphere(0.045, 8, 6), [0x2b2d31, 0xd84a5a, 0xf2f0e8, 0x3b6fb6][i % 4], { p: [-0.35 + i * 0.13, -0.03, (R0() - 0.5) * 0.25], s: [1.3, 0.6, 1] }));
+  T(drawer, { p: [0, 0.17, 0.3] });
+  parts.push(...drawer);
+  // grucce con camicie e un cappotto
+  const shirt = (c: number, len: number): G => part(warp(rbox(0.4, len, 0.05, 0.02, 2), (p) => {
+    const t2 = (p.y + len / 2) / len;
+    p.x *= 1 - 0.25 * (1 - t2) * (1 - t2);
+    if (t2 > 0.85) p.x *= 1 - (t2 - 0.85) * 2.2;
+  }, 50), c);
+  const cols = [0xf2f0e8, 0x7fa7d9, 0xd84a5a, 0x3a4a3a, 0xe8c46a];
+  for (let i = 0; i < 5; i++) {
+    const x = -0.36 + i * 0.17, len = i === 3 ? 1.05 : 0.7;
+    const g: Parts = [
+      part(torus(0.02, 0.003, 3, 10, PI * 1.3), CHROME, { p: [0, 0.03, 0], r: [0, PI / 2, 0] }),
+      part(tb([[0, 0, -0.2], [0, 0.04, 0], [0, 0, 0.2]], 0.006, 6, 4), birchD),
+      shirt(cols[i], len),
+    ];
+    g[2].translate(0, -len / 2 + 0.02, 0);
+    g[2].rotateY(PI / 2);
+    // una gruccia è scivolata storta
+    parts.push(...T(g, { p: [x, H - 0.4, 0], r: [i === 1 ? 0.0 : 0, 0, i === 1 ? 0.35 : 0] }));
+  }
+  // anta sinistra spalancata
+  const doorL: Parts = [
+    part(box(W / 2 - 0.005, H - 0.01, t), birch, { p: [W / 4, 0, 0] }),
+    part(rbox(0.02, 0.22, 0.03, 0.008, 1), CHROME, { p: [W / 2 - 0.06, -0.1, 0.02] }),
+    // specchio dentro l'anta
+    part(new THREE.PlaneGeometry(W / 2 - 0.1, H - 0.4), 0x9fb8c8, { p: [W / 4, 0.0, -t / 2 - 0.001], r: [0, PI, 0] }),
+    part(new THREE.PlaneGeometry(0.06, H - 0.5), 0xe4f0f6, { p: [W / 4 - 0.08, 0.0, -t / 2 - 0.0015], r: [0, PI, -0.15] }),
+  ];
+  for (let i = 0; i < 6; i++) doorL.push(part(box(0.002, H * 0.9, 0.002), birchD, { p: [0.04 + i * 0.08, 0, t / 2 + 0.001] }));
+  T(doorL, { p: [-W / 2, H / 2 + 0.06, D / 2 + t / 2], r: [0, -1.9, 0] });
+  // fix: la cerniera è sullo spigolo sinistro
+  parts.push(...doorL);
+  // anta destra appesa a una cerniera sola, storta
+  const doorR: Parts = [
+    part(box(W / 2 - 0.005, H - 0.01, t), birch, { p: [-W / 4, 0, 0] }),
+    part(rbox(0.02, 0.22, 0.03, 0.008, 1), CHROME, { p: [-W / 2 + 0.06, -0.1, 0.02] }),
+  ];
+  for (let i = 0; i < 6; i++) doorR.push(part(box(0.002, H * 0.9, 0.002), birchD, { p: [-0.04 - i * 0.08, 0, t / 2 + 0.001] }));
+  T(doorR, { p: [W / 2, H / 2 + 0.06 - 0.05, D / 2 + t / 2 + 0.02], r: [0, 0.5, -0.07] });
+  parts.push(...doorR);
+  // cartellino IKAE, il libretto di istruzioni e la chiave a brugola per terra
+  parts.push(decal('ikae', 0.08, 0.12, { p: [W / 2 - t - 0.001, 1.2, 0.1], r: [0, -PI / 2, 0] }));
+  parts.push(part(box(0.21, 0.004, 0.3), 0xffffff, { p: [0.45, 0.002, D / 2 + 0.45], r: [0, 0.5, 0] }));
+  parts.push(decal('ikae_manual', 0.2, 0.28, { p: [0.45, 0.0045, D / 2 + 0.45], r: [-PI / 2, 0, 0.5] }));
+  parts.push(rod([0.1, 0.006, D / 2 + 0.6], [0.2, 0.006, D / 2 + 0.55], 0.005, 0x3a3f45, 6));
+  parts.push(rod([0.2, 0.006, D / 2 + 0.55], [0.205, 0.006, D / 2 + 0.58], 0.005, 0x3a3f45, 6));
+  for (let i = 0; i < 4; i++) parts.push(part(cyl(0.004, 0.004, 0.03, 5), 0xb9c0c7, { p: [-0.1 + R0() * 0.3, 0.004, D / 2 + 0.3 + R0() * 0.3], r: [PI / 2, R0() * 3, 0] }));
+  // piedini, macchie d'umido in basso
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(part(cyl(0.02, 0.02, 0.06, 8), 0x3a3f45, { p: [sx * (W / 2 - 0.05), 0.03, sz * (D / 2 - 0.08)] }));
+  for (let i = 0; i < 4; i++) parts.push(spot(0.06 + R0() * 0.06, 561 + i, 0x8a7a5a, { p: [W / 2 + 0.0015, 0.15 + R0() * 0.3, (R0() - 0.5) * 0.4], r: [0, PI / 2, R0() * 3] }));
+  // si inclina all'indietro, appoggiato a niente
+  return finish(T(parts, { r: [-0.05, 0, 0.025] }), 560, { dirt: 0.25, ao: 0.3 });
+}
+
+function mVespina(): G {
+  const paintC = 0x8fbfd9, black = 0x1d1f22;
+  const R0 = rng(570);
+  const wr = 0.2, fz = 0.62, rz = -0.55;
+  // scocca posteriore panciuta
+  const cowl = sideExtrude(smoothPts([[-0.88, 0.36], [-0.82, 0.58], [-0.62, 0.76], [-0.3, 0.8], [-0.08, 0.7], [0.02, 0.5], [0.02, 0.3], [-0.25, 0.24], [-0.6, 0.24], [-0.85, 0.3]], 26), 0.56, 0.1, 6);
+  const parts: Parts = [
+    part(cowl, paintC),
+    // tunnel centrale e pedana con le strisce di gomma
+    part(sideExtrude([[0.0, 0.2], [0.5, 0.2], [0.5, 0.26], [0.02, 0.32]], 0.2, 0.03), paintC),
+    part(rbox(0.4, 0.04, 0.5, 0.015, 1), paintC, { p: [0, 0.18, 0.26] }),
+  ];
+  for (let i = 0; i < 5; i++) for (const sx of [-1, 1]) parts.push(part(box(0.012, 0.012, 0.42), 0x3a3c40, { p: [sx * (0.07 + i * 0.026), 0.205, 0.26] }));
+  // scudo con la cravatta
+  const shield = warp(new THREE.PlaneGeometry(0.5, 0.78, 6, 8), (p) => {
+    const t = (p.y + 0.39) / 0.78;
+    p.x *= 1 - 0.35 * t * t;
+    p.z = -1.2 * p.x * p.x * (1 - 0.3 * t) - 0.25 * t;
+  }, 50);
+  parts.push(part(shield, paintC, { p: [0, 0.59, 0.58] }));
+  parts.push(backFace(part(shield, paintC, { p: [0, 0.59, 0.575] })));
+  parts.push(part(rbox(0.07, 0.24, 0.03, 0.012, 1), CHROME, { p: [0, 0.62, 0.59] }));
+  parts.push(decal('vespina', 0.2, 0.05, { p: [0.0, 0.32, 0.585], r: [-0.05, 0, 0] }));
+  // sella
+  parts.push(part(puff(rbox(0.28, 0.1, 0.62, 0.04, 2), 0.28, 0.1, 0.62, 0.08), 0x5a3a26, { p: [0, 0.86, -0.4], r: [0.08, 0, 0] }));
+  // sterzo, manubrio col faro, tachimetro, manopole, specchietto
+  parts.push(rod([0, 0.3, 0.68], [0, 1.0, 0.58], 0.03, paintC, 10));
+  parts.push(part(rbox(0.6, 0.09, 0.14, 0.04, 2), paintC, { p: [0, 1.03, 0.56] }));
+  parts.push(part(cyl(0.075, 0.08, 0.06, 18), CHROME, { p: [0, 1.03, 0.64], r: [PI / 2, 0, 0] }));
+  parts.push(part(new THREE.CircleGeometry(0.065, 18), 0xfff4c8, { p: [0, 1.03, 0.671] }));
+  parts.push(part(cyl(0.04, 0.04, 0.02, 14), 0x2a2c30, { p: [0, 1.08, 0.53], r: [0.4, 0, 0] }));
+  for (const sx of [-1, 1]) parts.push(part(cyl(0.022, 0.022, 0.12, 10), black, { p: [sx * 0.34, 1.03, 0.55], r: [0, 0, PI / 2] }));
+  parts.push(rod([0.25, 1.06, 0.55], [0.3, 1.25, 0.5], 0.008, CHROME, 6));
+  parts.push(part(cyl(0.05, 0.05, 0.015, 14), CHROME, { p: [0.3, 1.25, 0.5], r: [PI / 2, 0, 0] }));
+  // parafango anteriore e forcella, ruote
+  const fender = new THREE.Shape();
+  fender.absarc(0, 0, wr + 0.07, 0.15, PI - 0.6, false);
+  fender.absarc(0, 0, wr + 0.035, PI - 0.6, 0.15, true);
+  const fg = new THREE.ExtrudeGeometry(fender, { depth: 0.08, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2, curveSegments: 14 });
+  fg.translate(0, 0, -0.04);
+  fg.rotateY(-PI / 2);
+  parts.push(part(noUv(fg), paintC, { p: [0, wr, fz] }));
+  parts.push(rod([0.06, 0.32, 0.66], [0.06, wr, fz], 0.018, 0x50565d, 8));
+  parts.push(...T(carWheel(wr, 0.09), { p: [0.0, wr, fz] }));
+  parts.push(...T(carWheel(wr, 0.09), { p: [0.0, wr, rz] }));
+  // fanale dietro, targa, portapacchi cromato
+  parts.push(part(rbox(0.1, 0.06, 0.05, 0.02, 1), 0xc4232a, { p: [0, 0.62, -0.92], r: [0.5, 0, 0] }));
+  parts.push(decal('plate', 0.2, 0.044, { p: [0, 0.46, -0.9], r: [0, PI, 0] }));
+  parts.push(rod([-0.12, 0.88, -0.72], [-0.12, 0.9, -0.98], 0.008, CHROME, 6));
+  parts.push(rod([0.12, 0.88, -0.72], [0.12, 0.9, -0.98], 0.008, CHROME, 6));
+  parts.push(rod([-0.12, 0.9, -0.98], [0.12, 0.9, -0.98], 0.008, CHROME, 6));
+  // scritte sui fianchi, portello motore con le feritoie a destra
+  for (const sx of [-1, 1]) parts.push(decal('vespina', 0.26, 0.065, { p: [sx * 0.2815, 0.56, -0.4], r: [0, (sx * PI) / 2, 0] }));
+  for (let i = 0; i < 4; i++) parts.push(part(rbox(0.012, 0.02, 0.2, 0.005, 1), CHROME, { p: [0.28, 0.4 + i * 0.04, -0.62] }));
+  // ruggine, graffi, un adesivo
+  for (let i = 0; i < 5; i++) {
+    const sx = R0() < 0.5 ? -1 : 1;
+    parts.push(...rust(0.03 + R0() * 0.04, 571 + i, { p: [sx * 0.2825, 0.34 + R0() * 0.12, -0.75 + R0() * 0.5], r: [0, (sx * PI) / 2, R0() * 3] }));
+  }
+  parts.push(part(new THREE.PlaneGeometry(0.1, 0.1), 0xffffff, { p: [-0.2815, 0.6, -0.68], r: [0, -PI / 2, 0.2] }, subUv('stickers', 2, 2, 2)));
+  // caduta sul fianco sinistro
+  return finish(T(parts, { r: [0, 0, PI / 2 - 0.32] }), 570, { dirt: 0.25, ao: 0.2 });
+}
+
+function mCondizionatore(): G {
+  const W = 0.82, H = 0.56, D = 0.29;
+  const white = 0xeeeeea, grey = 0x8a9097;
+  const R0 = rng(580);
+  const fx = -0.12, fy = H / 2, Rf = 0.21;
+  const parts: Parts = [
+    part(rbox(W, H, D, 0.025, 2), white, { p: [0, H / 2, 0] }),
+    // bocca del ventilatore: fondo scuro e pale
+    part(new THREE.CircleGeometry(Rf, 28), 0x23272b, { p: [fx, fy, D / 2 + 0.001] }),
+    part(torus(Rf, 0.014, 5, 32), white, { p: [fx, fy, D / 2] }),
+    part(cyl(0.05, 0.05, 0.05, 14), 0x3a3f45, { p: [fx, fy, D / 2 - 0.01], r: [PI / 2, 0, 0] }),
+    decal('daikon', 0.22, 0.055, { p: [W / 2 - 0.15, H - 0.08, D / 2 + 0.0012] }),
+    // coperchio valvole a destra
+    part(rbox(0.16, 0.2, 0.04, 0.012, 1), 0xdcdcd6, { p: [W / 2 - 0.12, 0.2, D / 2 + 0.01] }),
+  ];
+  const bs = new THREE.Shape();
+  bs.moveTo(0.04, -0.03);
+  bs.bezierCurveTo(0.1, -0.1, 0.2, -0.06, 0.19, 0.03);
+  bs.bezierCurveTo(0.16, 0.08, 0.08, 0.05, 0.04, 0.03);
+  bs.closePath();
+  for (let i = 0; i < 3; i++) {
+    const g = part(noUv(new THREE.ShapeGeometry(bs, 5)), 0x5a6067, { r: [0.4, 0, 0] });
+    g.rotateZ((i / 3) * PI * 2 + 0.3);
+    g.translate(fx, fy, D / 2 - 0.02);
+    parts.push(g);
+  }
+  // griglia: anelli e raggi
+  for (const r of [0.07, 0.13, 0.19]) parts.push(part(torus(r, 0.003, 3, 28), 0x2b2f33, { p: [fx, fy, D / 2 + 0.008] }));
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * PI * 2;
+    parts.push(rod([fx + Math.cos(a) * 0.03, fy + Math.sin(a) * 0.03, D / 2 + 0.008], [fx + Math.cos(a) * Rf, fy + Math.sin(a) * Rf, D / 2 + 0.008], 0.0028, 0x2b2f33, 3));
+  }
+  // feritoie sul fianco sinistro, alette di alluminio dietro
+  for (let i = 0; i < 9; i++) parts.push(part(box(0.004, 0.012, D - 0.08), 0x6a7178, { p: [-W / 2 - 0.0005, 0.1 + i * 0.04, 0] }));
+  for (let i = 0; i < 30; i++) parts.push(part(box(0.004, H - 0.08, 0.006), 0xa8b0b8, { p: [-W / 2 + 0.05 + i * 0.024, H / 2, -D / 2 - 0.002] }));
+  // tubi di rame con la guaina, tagliati, e il cavo
+  for (const [y, r] of [[0.14, 0.009], [0.2, 0.006]] as const) {
+    parts.push(part(tb([[W / 2 - 0.05, y, D / 2 + 0.03], [W / 2 + 0.08, y, D / 2 + 0.06], [W / 2 + 0.25, y * 0.4, D / 2 - 0.05], [W / 2 + 0.3, 0.02, -0.2], [W / 2 + 0.15, 0.015, -0.4]], r, 24, 6), 0xc87a4a));
+  }
+  parts.push(part(tb([[W / 2 + 0.12, 0.1, D / 2 + 0.03], [W / 2 + 0.25, 0.06, D / 2 - 0.05], [W / 2 + 0.3, 0.025, -0.15]], 0.025, 12, 8), 0xf2f2ee));
+  parts.push(part(tb([[W / 2 - 0.12, 0.3, D / 2 + 0.03], [W / 2 + 0.05, 0.25, D / 2 + 0.15], [W / 2 + 0.1, 0.012, D / 2 + 0.3], [W / 2 - 0.1, 0.008, D / 2 + 0.45]], 0.006, 18, 5), 0x2b2b2b));
+  // staffe a muro ancora avvitate, con pezzi d'intonaco
+  for (const sx of [-1, 1]) {
+    const x = sx * (W / 2 - 0.12);
+    parts.push(part(box(0.04, 0.04, D + 0.12), grey, { p: [x, -0.02, -0.06] }));
+    parts.push(part(box(0.04, 0.42, 0.04), grey, { p: [x, 0.17, -D / 2 - 0.1] }));
+    parts.push(rod([x, 0.0, D / 2 + 0.0], [x, 0.36, -D / 2 - 0.1], 0.012, grey, 6));
+    const chunk = warp(new THREE.IcosahedronGeometry(0.07, 0), (p) => p.multiplyScalar(0.8 + noise3(p.x * 9, p.y * 9, p.z * 9, 581 + sx) * 0.5), 30);
+    parts.push(part(chunk, 0xd6cfc0, { p: [x, 0.3, -D / 2 - 0.13], s: [1, 1, 0.6] }));
+  }
+  // antivibranti
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(part(cyl(0.025, 0.025, 0.02, 8), 0x1d1f22, { p: [sx * (W / 2 - 0.12), 0.005, sz * 0.09] }));
+  // ruggine colata sul davanti
+  for (let i = 0; i < 4; i++) parts.push(...rust(0.02 + R0() * 0.03, 582 + i, { p: [W / 2 - 0.16 - R0() * 0.1, 0.04 + R0() * 0.06, D / 2 + 0.0015], r: [0, 0, R0() * 3] }));
+  // caduto all'indietro: la ventola guarda il cielo
+  return finish(T(parts, { r: [-PI / 2 + 0.18, 0.0, 0.03] }), 580, { dirt: 0.3, ao: 0.25 });
+}
+
+function mPianoforte(): G {
+  const W = 1.45, H = 1.25, D = 0.58;
+  const lac = 0x1c1a1c, lacL = 0x2e2a2c, brass = 0xc9a24a;
+  const kY = 0.72, kD = 0.22; // altezza della tastiera, sporgenza
+  const R0 = rng(590);
+  const parts: Parts = [
+    // cassa: corpo alto dietro, fianchi con i braccioli della tastiera
+    part(rbox(W - 0.08, H - 0.05, D - kD, 0.015, 1), lac, { p: [0, H / 2 + 0.025, -kD / 2] }),
+    part(rbox(W, 0.04, D - kD + 0.04, 0.015, 1), lacL, { p: [0, H + 0.02, -kD / 2 + 0.01] }),
+    // pannello inferiore e zoccolo
+    part(rbox(W - 0.1, kY - 0.1, 0.03, 0.01, 1), lacL, { p: [0, kY / 2 - 0.01, -kD + 0.04 + D / 2 - 0.02] }),
+    part(rbox(W, 0.06, D + 0.02, 0.01, 1), lac, { p: [0, 0.03, 0] }),
+  ];
+  for (const sx of [-1, 1]) {
+    parts.push(part(rbox(0.045, H, D - kD, 0.012, 1), lac, { p: [sx * (W / 2 - 0.0225), H / 2, -kD / 2] }));
+    // braccioli fino alla tastiera, con la voluta
+    parts.push(part(rbox(0.045, 0.14, kD + 0.02, 0.012, 1), lac, { p: [sx * (W / 2 - 0.0225), kY + 0.02, D / 2 - kD / 2] }));
+    parts.push(part(cyl(0.02, 0.025, kY - 0.06, 10), lac, { p: [sx * (W / 2 - 0.0225), (kY - 0.06) / 2 + 0.06, D / 2 - 0.03] }));
+    parts.push(part(rbox(0.06, 0.04, 0.08, 0.01, 1), lac, { p: [sx * (W / 2 - 0.03), 0.02, D / 2 - 0.03] }));
+    // portacandele di ottone
+    parts.push(part(cyl(0.035, 0.03, 0.02, 12), brass, { p: [sx * 0.55, 1.05, D / 2 - kD + 0.06] }));
+    parts.push(rod([sx * 0.55, 1.05, D / 2 - kD + 0.06], [sx * 0.55, 1.05, D / 2 - kD - 0.01], 0.007, brass, 6));
+  }
+  // tastiera: letto, tasti bianchi (etichetta), tasti neri, listello
+  const kw = W - 0.1;
+  parts.push(part(box(kw, 0.03, kD - 0.02), 0x3a3437, { p: [0, kY - 0.02, D / 2 - kD / 2] }));
+  parts.push(part(new THREE.PlaneGeometry(kw, 0.15), 0xffffff, { p: [0, kY + 0.0, D / 2 - 0.095], r: [-PI / 2, 0, 0] }, uvOf('piano_keys')));
+  parts.push(part(box(kw, 0.02, 0.006), 0xf3efe3, { p: [0, kY - 0.01, D / 2 - 0.02] }));
+  const nW = 36, ww = kw / nW;
+  for (let i = 0; i < nW - 1; i++) {
+    if (![0, 1, 3, 4, 5].includes(i % 7)) continue;
+    if (R0() < 0.08) continue; // qualche tasto nero manca
+    parts.push(part(box(ww * 0.55, 0.018, 0.09), 0x111012, { p: [-kw / 2 + (i + 1) * ww, kY + 0.009, D / 2 - 0.115] }));
+  }
+  // tasti bianchi sfondati
+  for (const i of [5, 17, 18]) parts.push(part(box(ww * 0.92, 0.014, 0.14), 0xe9e4d4, { p: [-kw / 2 + (i + 0.5) * ww, kY - 0.012, D / 2 - 0.095], r: [0.12, 0, 0] }));
+  // coperchio della tastiera aperto, con il marchio
+  parts.push(part(rbox(kw, 0.14, 0.02, 0.008, 1), lac, { p: [0, kY + 0.16, D / 2 - kD - 0.02], r: [-0.25, 0, 0] }));
+  parts.push(decal('fazzoletti', 0.22, 0.04, { p: [0, kY + 0.1, D / 2 - kD - 0.003], r: [-0.25, 0, 0] }));
+  // leggio con lo spartito
+  parts.push(part(rbox(0.5, 0.05, 0.03, 0.01, 1), lac, { p: [0, kY + 0.28, D / 2 - kD - 0.015], r: [-0.2, 0, 0] }));
+  parts.push(decal('spartito', 0.4, 0.28, { p: [0.03, kY + 0.43, D / 2 - kD + 0.0], r: [-0.18, 0, 0.03] }));
+  // pedali d'ottone
+  for (let i = -1; i <= 1; i++) parts.push(part(rbox(0.04, 0.02, 0.12, 0.008, 1), brass, { p: [i * 0.09, 0.08, D / 2 + 0.05], r: [0.15, i * 0.1, 0] }));
+  // metronomo e vaso sopra, coperchio superiore socchiuso
+  parts.push(part(cyl(0.02, 0.07, 0.22, 4), 0x6a3a1e, { p: [0.45, H + 0.15, -0.12], r: [0, PI / 4, 0] }));
+  parts.push(rod([0.45, H + 0.06, -0.08], [0.47, H + 0.24, -0.09], 0.004, brass, 4));
+  parts.push(part(crease(L([[0.0001, 0], [0.05, 0.0], [0.07, 0.08], [0.04, 0.18], [0.05, 0.22], [0.0001, 0.215]], 14), 40), 0x2a6fb0, { p: [-0.5, H + 0.04, -0.1] }));
+  parts.push(part(rbox(W - 0.06, 0.03, 0.2, 0.01, 1), lac, { p: [0, H + 0.08, -0.17], r: [0.35, 0, 0] }));
+  // graffi chiari sulla lacca
+  for (let i = 0; i < 6; i++) parts.push(part(box(0.1 + R0() * 0.2, 0.004, 0.001), 0x6a666a, { p: [(R0() - 0.5) * 1.1, 0.25 + R0() * 0.35, D / 2 - kD + 0.04 + 0.016], r: [0, 0, (R0() - 0.5) * 0.8] }));
+  // una gamba anteriore spezzata: pende in avanti a destra
+  return finish(T(parts, { r: [0.0, 0.0, -0.06] }), 590, { dirt: 0.2, ao: 0.3, tint: 0x4a4030 });
+}
+
+// ---------------------------------------------------------------- varietà: enormi (tier 5)
+function mApe(): G {
+  const body = 0x7aa66a, bodyD = 0x648c56, black = 0x1d1f22;
+  const R0 = rng(600);
+  const parts: Parts = [];
+  // cabina: muso tondo, tetto, parabrezza, porte aperte
+  const cz = 0.78, cw = 1.22, ch = 1.18, cy0 = 0.42;
+  parts.push(part(rbox(cw, ch, 0.95, 0.2, 3), body, { p: [0, cy0 + ch / 2, cz] }));
+  parts.push(part(rbox(cw + 0.02, 0.08, 1.0, 0.04, 2), bodyD, { p: [0, cy0 + ch + 0.02, cz - 0.02] }));
+  parts.push(part(new THREE.PlaneGeometry(cw - 0.2, 0.52, 1, 2), GLASS_D, { p: [0, cy0 + ch - 0.3, cz + 0.462], r: [-0.12, 0, 0] }));
+  parts.push(part(new THREE.PlaneGeometry(0.1, 0.42), 0x9cc3d6, { p: [-0.3, cy0 + ch - 0.3, cz + 0.468], r: [-0.12, 0, -0.5] }));
+  for (const sx of [-1, 1]) {
+    // finestrino laterale e vano porta
+    parts.push(part(new THREE.PlaneGeometry(0.5, 0.42), GLASS_D, { p: [sx * (cw / 2 + 0.002), cy0 + ch - 0.32, cz + 0.05], r: [0, (sx * PI) / 2, 0] }));
+    parts.push(part(new THREE.PlaneGeometry(0.5, 0.55), 0x23262a, { p: [sx * (cw / 2 + 0.002), cy0 + 0.35, cz + 0.05], r: [0, (sx * PI) / 2, 0] }));
+    // freccia sul tetto
+    parts.push(part(rbox(0.06, 0.05, 0.1, 0.02, 1), 0xf29a2e, { p: [sx * (cw / 2 - 0.02), cy0 + ch - 0.03, cz + 0.45] }));
+  }
+  // una porta aperta, appesa
+  parts.push(part(rbox(0.04, 0.95, 0.55, 0.03, 1), body, { p: [cw / 2 + 0.28, cy0 + 0.55, cz + 0.42], r: [0, 1.3, 0] }));
+  // muso: faro unico, scudo con il marchio, parafango e ruota davanti
+  parts.push(part(cyl(0.11, 0.12, 0.06, 18), CHROME, { p: [0, cy0 + 0.52, cz + 0.49], r: [PI / 2, 0, 0] }));
+  parts.push(part(new THREE.CircleGeometry(0.095, 18), 0xfff4c8, { p: [0, cy0 + 0.52, cz + 0.521] }));
+  parts.push(decal('piaggiola', 0.26, 0.065, { p: [0, cy0 + 0.25, cz + 0.477] }));
+  parts.push(part(rbox(0.2, 0.08, 0.06, 0.02, 1), 0xc0c6cc, { p: [0, cy0 + 0.73, cz + 0.48] }));
+  const fz = cz + 0.3;
+  parts.push(part(torus(0.27, 0.06, 6, 14, PI), bodyD, { p: [0, 0.25, fz], r: [0, PI / 2, 0], s: [1, 1, 1.3] }));
+  parts.push(...T(carWheel(0.22, 0.13), { p: [0.06, 0.22, fz] }));
+  // interno: manubrio e sedile
+  parts.push(rod([0, cy0 + 0.3, cz + 0.3], [0, cy0 + 0.75, cz + 0.12], 0.025, black, 8));
+  parts.push(rod([-0.28, cy0 + 0.78, cz + 0.08], [0.28, cy0 + 0.78, cz + 0.08], 0.018, black, 8));
+  parts.push(part(rbox(0.9, 0.12, 0.35, 0.04, 2), 0x5a3a26, { p: [0, cy0 + 0.3, cz - 0.2] }));
+  // telaio e cassone con le sponde, la sponda dietro aperta
+  const bz0 = -1.32, bz1 = 0.3, bw = 1.3, by = 0.62;
+  parts.push(part(box(0.5, 0.18, 1.8), 0x3a3f45, { p: [0, 0.44, -0.4] }));
+  parts.push(part(rbox(bw, 0.06, bz1 - bz0, 0.015, 1), bodyD, { p: [0, by, (bz0 + bz1) / 2] }));
+  for (const sx of [-1, 1]) {
+    parts.push(part(rbox(0.04, 0.32, bz1 - bz0, 0.012, 1), body, { p: [sx * (bw / 2 - 0.02), by + 0.19, (bz0 + bz1) / 2] }));
+    for (let i = 0; i < 2; i++) parts.push(part(box(0.045, 0.02, bz1 - bz0 - 0.04), bodyD, { p: [sx * (bw / 2 - 0.02), by + 0.12 + i * 0.12, (bz0 + bz1) / 2] }));
+  }
+  parts.push(part(rbox(bw, 0.32, 0.04, 0.012, 1), body, { p: [0, by + 0.19, bz1 - 0.02] }));
+  parts.push(part(rbox(bw, 0.32, 0.04, 0.012, 1), body, { p: [0, by - 0.17, bz0 - 0.05], r: [-0.18, 0, 0] }));
+  parts.push(decal('plate', 0.3, 0.066, { p: [0, by - 0.2, bz0 - 0.077], r: [-0.18, PI, 0] }));
+  // ruote dietro e parafanghi
+  for (const sx of [-1, 1]) {
+    parts.push(...T(carWheel(0.22, 0.14), { p: [sx * 0.58, 0.22, -0.85], r: [0, sx < 0 ? PI : 0, 0] }));
+    parts.push(part(torus(0.27, 0.04, 5, 12, PI), bodyD, { p: [sx * 0.6, 0.3, -0.85], r: [0, PI / 2, 0], s: [1, 1, 1.4] }));
+    parts.push(part(rbox(0.12, 0.1, 0.04, 0.02, 1), 0xc4232a, { p: [sx * 0.52, by - 0.04, bz0 - 0.02] }));
+  }
+  // carico: cassette di legno con le arance, una bombola, un'anguria
+  const crate = (t: Xf, fruit: number): Parts => {
+    const g: Parts = [];
+    for (const sz of [-1, 1]) {
+      g.push(part(box(0.5, 0.05, 0.015), 0xc9a56a, { p: [0, 0.04, sz * 0.17] }));
+      g.push(part(box(0.5, 0.05, 0.015), 0xc9a56a, { p: [0, 0.13, sz * 0.17] }));
+    }
+    for (const sx of [-1, 1]) g.push(part(box(0.015, 0.2, 0.35), 0xb89356, { p: [sx * 0.24, 0.1, 0] }));
+    g.push(part(box(0.48, 0.01, 0.33), 0xb89356, { p: [0, 0.01, 0] }));
+    for (let i = 0; i < 6; i++) g.push(part(sphere(0.06, 6, 4), fruit, { p: [-0.15 + (i % 3) * 0.15, 0.13, i < 3 ? -0.07 : 0.07] }));
+    return T(g, t);
+  };
+  parts.push(...crate({ p: [-0.3, by + 0.03, -0.1], r: [0, 0.1, 0] }, 0xf28a1e));
+  parts.push(...crate({ p: [0.3, by + 0.03, -0.12], r: [0, -0.05, 0] }, 0xf28a1e));
+  parts.push(...crate({ p: [0.05, by + 0.24, -0.15], r: [0, 0.4, 0.05] }, 0xd8352a));
+  parts.push(part(capsule(0.15, 0.4, 3), 0xd94a2a, { p: [-0.25, by + 0.18, -0.85], r: [PI / 2, 0.3, 0] }));
+  parts.push(part(sphere(0.2, 12, 8), 0x2f7a3a, { p: [0.32, by + 0.17, -0.85], s: [1, 0.85, 1.2] }));
+  // ruggine e graffi
+  for (let i = 0; i < 6; i++) {
+    const sx = R0() < 0.5 ? -1 : 1;
+    parts.push(...rust(0.05 + R0() * 0.06, 601 + i, { p: [sx * (cw / 2 + 0.003), cy0 + 0.12 + R0() * 0.3, cz - 0.2 + R0() * 0.4], r: [0, (sx * PI) / 2, R0() * 3] }));
+  }
+  return finish(T(parts, { r: [0.0, 0, 0.04] }), 600, { dirt: 0.3, ao: 0.3 });
+}
+
+function mBarca(): G {
+  const Lb = 5.6, W = 1.9, Hh = 0.86;
+  const maho = 0x7a3b1e, mahoL = 0x9a5130, white = 0xefede6;
+  const R0 = rng(610);
+  const hw = (t: number) => {
+    let k = t < 0.55 ? 1 : Math.sqrt(Math.max(0, 1 - ((t - 0.55) / 0.45) ** 2));
+    k *= 0.9 + 0.1 * Math.min(1, t / 0.25);
+    return Math.max(0.012, (W / 2) * k);
+  };
+  const ytop = (t: number) => Hh + 0.14 * t * t;
+  const ybot = (t: number) => 0.38 * Math.max(0, (t - 0.55) / 0.45) ** 2;
+  /** Porta un punto della scatola unitaria (x,y in -0.5..0.5, z in -0.5..0.5) sullo scafo. */
+  const hull = (p: THREE.Vector3) => {
+    const t = p.z + 0.5, yn = p.y + 0.5, xn = p.x * 2;
+    const h = hw(t) * (0.82 + 0.18 * yn);
+    const bot = ybot(t) + 0.24 * Math.abs(xn);
+    p.set(xn * h, bot + (ytop(t) - bot) * yn, (t - 0.5) * Lb);
+  };
+  const shell = warp(new THREE.BoxGeometry(1, 1, 1, 6, 4, 26), hull, 38);
+  const parts: Parts = [part(shell, maho)];
+  paint(parts[0], (p) => (p.y < 0.3 + 0.1 * ((p.z / Lb) + 0.5) ** 2 ? white : p.y < 0.36 + 0.1 * ((p.z / Lb) + 0.5) ** 2 ? 0x1f3f7a : maho));
+  // coperta a doghe con i comenti chiari
+  const dk = new THREE.PlaneGeometry(1, 1, 6, 26);
+  dk.rotateX(-PI / 2);
+  dk.translate(0, 0.5, 0);
+  const deck = warp(dk, (p) => {
+    hull(p);
+    p.y += 0.006;
+    // bombatura
+    p.y += 0.05 * (1 - (p.x / (W / 2)) ** 2);
+  }, 30);
+  // uv: u sulla larghezza, v sulla lunghezza (dalla geometria originale)
+  parts.push(part(deck, 0xffffff, {}, uvOf('rivva_deck')));
+  // pozzetto: due sedili color crema, cruscotto, volante, parabrezza cromato
+  const ty = (z: number) => ytop(z / Lb + 0.5) + 0.06;
+  parts.push(part(new THREE.PlaneGeometry(1.3, 1.3), 0x2a2420, { p: [0, ty(-0.3) + 0.012, -0.3], r: [-PI / 2, 0, 0] }));
+  for (const z of [-0.65, 0.05]) {
+    parts.push(part(puff(rbox(1.3, 0.16, 0.42, 0.05, 2), 1.3, 0.16, 0.42, 0.1), 0xe8dcc0, { p: [0, ty(z) + 0.06, z] }));
+    parts.push(part(puff(rbox(1.3, 0.34, 0.12, 0.05, 2), 1.3, 0.34, 0.12, 0.1), 0xe8dcc0, { p: [0, ty(z) + 0.22, z - 0.2], r: [-0.18, 0, 0] }));
+  }
+  parts.push(part(rbox(1.4, 0.06, 1.45, 0.02, 1), mahoL, { p: [0, ty(-0.3) - 0.02, -0.3] }));
+  const wz = 0.55, wy = ty(wz);
+  parts.push(part(rbox(1.2, 0.18, 0.2, 0.04, 2), mahoL, { p: [0, wy + 0.05, wz] }));
+  parts.push(part(torus(0.15, 0.015, 5, 18), 0xf3efe3, { p: [-0.35, wy + 0.3, wz - 0.15], r: [-0.9, 0, 0] }));
+  parts.push(rod([-0.35, wy + 0.12, wz - 0.02], [-0.35, wy + 0.3, wz - 0.15], 0.015, CHROME, 6));
+  const ws = warp(new THREE.PlaneGeometry(1.5, 0.36, 8, 1), (p) => {
+    p.z -= 0.45 * (p.x / 0.75) ** 2;
+  }, 50);
+  parts.push(part(ws, 0x9cc3d6, { p: [0, wy + 0.3, wz + 0.12], r: [-0.35, 0, 0] }));
+  parts.push(part(tb([[-0.75, wy + 0.1, wz - 0.33], [-0.4, wy + 0.47, wz + 0.05], [0, wy + 0.47, wz + 0.17], [0.4, wy + 0.47, wz + 0.05], [0.75, wy + 0.1, wz - 0.33]], 0.018, 24, 5), CHROME));
+  // cofano motore a poppa con le prese d'aria, bitte, asta con la bandiera, salvagente
+  parts.push(part(rbox(1.1, 0.06, 1.0, 0.03, 2), mahoL, { p: [0, ty(-1.6) + 0.01, -1.6] }));
+  for (const sx of [-1, 1]) for (let i = 0; i < 2; i++) parts.push(part(rbox(0.25, 0.05, 0.1, 0.02, 1), CHROME, { p: [sx * 0.35, ty(-1.6) + 0.05, -1.75 + i * 0.3] }));
+  parts.push(part(rbox(0.12, 0.05, 0.05, 0.015, 1), CHROME, { p: [0, ty(2.35) + 0.04, 2.35] }));
+  parts.push(rod([0, ty(-2.72), -2.72], [0, ty(-2.72) + 0.9, -2.86], 0.014, CHROME, 6));
+  for (let i = 0; i < 3; i++) parts.push(part(new THREE.PlaneGeometry(0.14, 0.3), [0x1a8f3c, 0xf5f5f0, 0xd8202a][i], { p: [0, ty(-2.72) + 0.72, -2.94 - i * 0.14 + 0.0], r: [0, PI / 2, 0] }));
+  for (let i = 0; i < 3; i++) parts.push(part(new THREE.PlaneGeometry(0.14, 0.3), [0x1a8f3c, 0xf5f5f0, 0xd8202a][i], { p: [0, ty(-2.72) + 0.72, -2.94 - i * 0.14], r: [0, -PI / 2, 0] }));
+  parts.push(part(torus(0.24, 0.06, 6, 20), 0xf3f1ea, { p: [1.25, 0.06, -1.2], r: [PI / 2, 0, 0] }));
+  for (let i = 0; i < 4; i++) parts.push(part(torus(0.24, 0.062, 6, 3, 0.4), 0xd8202a, { p: [1.25, 0.06, -1.2], r: [PI / 2, 0, (i * PI) / 2] }));
+  // scritte sulle murate verso prua, falla e doghe mancanti
+  for (const sx of [-1, 1]) {
+    const yAt = (t: number) => (ybot(t) + 0.24 + ytop(t)) / 2 + 0.12;
+    const xAt = (t: number) => {
+      const bot = ybot(t) + 0.24, yn = (yAt(t) - bot) / (ytop(t) - bot);
+      return hw(t) * (0.82 + 0.18 * yn) + 0.012;
+    };
+    const t0 = 0.665, t1 = 0.775, z0 = (t0 - 0.5) * Lb, z1 = (t1 - 0.5) * Lb, x0 = xAt(t0), x1 = xAt(t1);
+    parts.push(orient(decal('rivva', 0.6, 0.15, {}), [(sx * (x0 + x1)) / 2, (yAt(t0) + yAt(t1)) / 2, (z0 + z1) / 2], [sx * (x0 - x1), 0, -sx * (z1 - z0)], [sx * (z1 - z0), 0, x0 - x1]));
+  }
+  parts.push(spot(0.2, 611, 0x15110e, { p: [hw(0.4) * 0.93 + 0.002, 0.55, (0.4 - 0.5) * Lb], r: [0, PI / 2, 0.4] }));
+  for (let i = 0; i < 3; i++) parts.push(spot(0.12 + R0() * 0.1, 612 + i, 0x6a5a48, { p: [(R0() - 0.5) * 0.9, ty(1.4) + 0.012, 1.0 + R0() * 1.0], r: [-PI / 2, 0, R0() * 3] }));
+  // incagliata, inclinata sulla chiglia
+  return finish(T(parts, { r: [0.03, 0, 0.22] }), 610, { dirt: 0.25, ao: 0.25, tint: 0x6a5a40 });
+}
+
+function mCabina(): G {
+  const W = 0.95, D = 0.95, H = 2.3;
+  const alu = 0xa9b0b8, aluD = 0x7d858e;
+  const R0 = rng(620);
+  const parts: Parts = [
+    part(rbox(W + 0.06, 0.08, D + 0.06, 0.02, 1), aluD, { p: [0, 0.04, 0] }),
+    part(rbox(W + 0.08, 0.36, D + 0.08, 0.03, 2), alu, { p: [0, H - 0.18, 0] }),
+    part(rbox(W + 0.12, 0.05, D + 0.12, 0.02, 1), aluD, { p: [0, H + 0.02, 0] }),
+  ];
+  // insegna sui quattro lati
+  for (let i = 0; i < 4; i++) {
+    const a = (i * PI) / 2;
+    parts.push(decal('telefono', W - 0.02, 0.24, { p: [Math.sin(a) * (D / 2 + 0.042), H - 0.18, Math.cos(a) * (D / 2 + 0.042)], r: [0, a, 0] }));
+  }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(part(rbox(0.06, H - 0.4, 0.06, 0.015, 1), alu, { p: [sx * (W / 2), H / 2 - 0.1, sz * (D / 2)] }));
+  // pareti: vetri con traverso, la parete dietro col telefono è piena in basso
+  const pane = (t: Xf, broken: boolean): Parts => {
+    const g: Parts = [part(new THREE.PlaneGeometry(W - 0.06, 1.55), 0x8fb3c4, { p: [0, 0.35, 0] }), part(box(W - 0.06, 0.05, 0.03), alu, { p: [0, -0.45, 0] })];
+    g.push(part(new THREE.PlaneGeometry(0.08, 1.3), 0xdcebf5, { p: [-0.2, 0.4, 0.002], r: [0, 0, -0.25] }));
+    if (broken) g.push(part(new THREE.PlaneGeometry(W - 0.07, 1.54), 0xffffff, { p: [0, 0.35, 0.003] }, uvOf('crepe')));
+    g.push(part(new THREE.PlaneGeometry(W - 0.06, 0.55), aluD, { p: [0, -0.75, 0] }));
+    return T(g, t);
+  };
+  parts.push(...pane({ p: [0, 1.1, -D / 2], r: [0, PI, 0] }, false));
+  parts.push(...pane({ p: [W / 2, 1.1, 0], r: [0, PI / 2, 0] }, true));
+  parts.push(...pane({ p: [-W / 2, 1.1, 0], r: [0, -PI / 2, 0] }, false));
+  for (const t of [{ p: [0, 1.1, -D / 2], r: [0, 0, 0] }, { p: [W / 2, 1.1, 0], r: [0, -PI / 2, 0] }, { p: [-W / 2, 1.1, 0], r: [0, PI / 2, 0] }] as Xf[])
+    parts.push(...T([part(new THREE.PlaneGeometry(W - 0.06, 2.1), 0x6f8a98, { p: [0, 0.1, 0.002] })], t));
+  // la porta è sparita: solo i cardini
+  for (const y of [0.4, 1.9]) parts.push(part(rbox(0.04, 0.08, 0.04, 0.01, 1), aluD, { p: [W / 2 - 0.02, y, D / 2 + 0.03] }));
+  // telefono sulla parete di fondo, cornetta che penzola col filo a spirale, mensola, elenco
+  parts.push(part(rbox(0.3, 0.45, 0.14, 0.03, 2), 0x8a9299, { p: [0, 1.45, -D / 2 + 0.1] }));
+  parts.push(decal('phone_face', 0.24, 0.36, { p: [0, 1.45, -D / 2 + 0.1705] }));
+  parts.push(part(rbox(0.06, 0.24, 0.06, 0.02, 1), 0x2b2d31, { p: [0.12, 1.0, -D / 2 + 0.25], r: [0.3, 0, 0.2] }));
+  const coil: V3t[] = [];
+  for (let i = 0; i <= 50; i++) {
+    const t = i / 50, a = i * 1.3;
+    coil.push([0.1 + Math.cos(a) * 0.015 + 0.02 * t, 1.25 - t * 0.17 + Math.sin(a) * 0.015, -D / 2 + 0.17 + t * 0.06]);
+  }
+  parts.push(part(tb(coil, 0.005, 80, 4), 0x2b2d31));
+  parts.push(part(rbox(0.5, 0.03, 0.3, 0.01, 1), aluD, { p: [0, 0.95, -D / 2 + 0.15] }));
+  parts.push(part(rbox(0.22, 0.05, 0.28, 0.01, 1), 0xf2d64a, { p: [-0.1, 0.05, 0.1], r: [0, 0.4, 0] }));
+  // adesivi, scritte e ruggine
+  for (let i = 0; i < 4; i++) parts.push(...rust(0.04 + R0() * 0.05, 621 + i, { p: [(R0() - 0.5) * 0.8, H - 0.18 + (R0() - 0.5) * 0.2, D / 2 + 0.045], r: [0, 0, R0() * 3] }));
+  // ancora in piedi, ma storta (ha perso un bullone del basamento)
+  return finish(T(parts, { r: [-0.05, 0, 0.07] }), 620, { dirt: 0.3, ao: 0.25 });
+}
+
+/** Gomma da trattore con i tasselli a V. Asse lungo x. */
+function tractorWheel(r: number, w: number, lugs: number, rim: number): Parts {
+  const seg = 24;
+  const tyre = crease(L([[r * 0.62, -w * 0.45], [r * 0.8, -w * 0.5], [r * 0.95, -w * 0.47], [r * 0.985, -w * 0.3], [r * 0.985, w * 0.3], [r * 0.95, w * 0.47], [r * 0.8, w * 0.5], [r * 0.62, w * 0.45]], seg), 40);
+  const parts: Parts = [part(tyre, RUBBER), part(cyl(r * 0.62, r * 0.62, w * 0.75, 20), rim), part(cyl(r * 0.25, r * 0.25, w * 0.85, 12), 0x8a9097)];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * PI * 2;
+    parts.push(part(cyl(r * 0.04, r * 0.04, w * 0.9, 6), 0x5a6067, { p: [Math.sin(a) * r * 0.38, 0, Math.cos(a) * r * 0.38] }));
+  }
+  for (let i = 0; i < lugs; i++)
+    for (const side of [-1, 1]) {
+      const a = ((i + (side > 0 ? 0.5 : 0)) / lugs) * PI * 2;
+      parts.push(part(box(r * 0.1, w * 0.46, r * 0.09), 0x26272b, { p: [Math.sin(a) * r * 0.99, side * w * 0.22, Math.cos(a) * r * 0.99], r: [0, a, side * 0.55] }));
+    }
+  return T(parts, { r: [0, 0, -PI / 2] });
+}
+
+function mTrattore(): G {
+  const orange = 0xe8762a, orangeD = 0xc85f1e, grey = 0x4a4f55, black = 0x1d1f22;
+  const R0 = rng(630);
+  const rr = 0.72, rw = 0.42, fr = 0.4, rzW = -0.65, fzW = 1.35;
+  const parts: Parts = [
+    // blocco motore e trasmissione
+    part(rbox(0.62, 0.5, 2.1, 0.06, 1), grey, { p: [0, 0.72, 0.35] }),
+    part(rbox(0.9, 0.55, 0.7, 0.08, 1), grey, { p: [0, 0.75, rzW] }),
+    // cofano arancione con la mascherina
+    part(rbox(0.72, 0.52, 1.6, 0.12, 2), orange, { p: [0, 1.2, 0.85] }),
+    part(rbox(0.66, 0.5, 0.06, 0.04, 1), 0x2b2d31, { p: [0, 1.15, 1.66] }),
+  ];
+  for (let i = 0; i < 7; i++) parts.push(part(box(0.02, 0.42, 0.02), 0x8a9097, { p: [-0.24 + i * 0.08, 1.15, 1.695] }));
+  for (const sx of [-1, 1]) {
+    parts.push(part(cyl(0.07, 0.07, 0.06, 14), CHROME, { p: [sx * 0.3, 1.32, 1.66], r: [PI / 2, 0, 0] }));
+    parts.push(part(new THREE.CircleGeometry(0.06, 14), 0xfff4c8, { p: [sx * 0.3, 1.32, 1.692] }));
+    parts.push(decal('lambroghino', 0.9, 0.18, { p: [sx * 0.362, 1.22, 0.85], r: [0, (sx * PI) / 2, 0] }));
+    // griglie laterali del cofano
+    for (let i = 0; i < 4; i++) parts.push(part(box(0.005, 0.03, 0.3), 0x2b2d31, { p: [sx * 0.361, 1.05 + i * 0.05, 1.35] }));
+  }
+  parts.push(part(rbox(0.8, 0.04, 0.3, 0.015, 1), orangeD, { p: [0, 1.46, 0.85 + 0.65] }));
+  // scarico verticale col cappello, filtro dell'aria
+  parts.push(rod([0.2, 1.4, 1.2], [0.2, 2.3, 1.2], 0.045, black, 10));
+  parts.push(part(cyl(0.06, 0.06, 0.02, 10), black, { p: [0.2, 2.33, 1.22], r: [0.6, 0, 0] }));
+  parts.push(part(cyl(0.09, 0.09, 0.35, 12), black, { p: [-0.2, 1.6, 1.25] }));
+  // posto di guida: cruscotto, volante, sedile a padella sulla molla, parafanghi
+  parts.push(part(rbox(0.6, 0.45, 0.2, 0.06, 1), orangeD, { p: [0, 1.25, 0.0] }));
+  parts.push(rod([0, 1.4, 0.0], [0, 1.7, -0.25], 0.025, black, 8));
+  parts.push(part(torus(0.2, 0.018, 5, 20), black, { p: [0, 1.72, -0.27], r: [-0.95, 0, 0] }));
+  parts.push(part(cyl(0.025, 0.025, 0.4, 8), black, { p: [0, 1.15, -0.85], r: [0.4, 0, 0] }));
+  parts.push(part(puff(rbox(0.42, 0.08, 0.4, 0.04, 2), 0.42, 0.08, 0.4, 0.15), 0x2b2d31, { p: [0, 1.38, -0.95] }));
+  parts.push(part(rbox(0.42, 0.3, 0.05, 0.03, 1), 0x2b2d31, { p: [0, 1.55, -1.15], r: [-0.2, 0, 0] }));
+  for (const sx of [-1, 1]) {
+    const fender = new THREE.Shape();
+    fender.absarc(0, 0, rr + 0.1, -0.1, PI * 0.95, false);
+    fender.absarc(0, 0, rr + 0.04, PI * 0.95, -0.1, true);
+    const fg = new THREE.ExtrudeGeometry(fender, { depth: rw + 0.1, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 1, curveSegments: 16 });
+    fg.translate(0, 0, -(rw + 0.1) / 2);
+    fg.rotateY(-PI / 2);
+    parts.push(part(noUv(fg), orange, { p: [sx * 0.75, rr, rzW] }));
+    parts.push(part(rbox(0.36, 0.03, 0.5, 0.01, 1), orangeD, { p: [sx * 0.6, 1.2, rzW - 0.1] }));
+    // fanalini dietro
+    parts.push(part(rbox(0.08, 0.08, 0.05, 0.02, 1), 0xc4232a, { p: [sx * 0.75, rr + 0.85, rzW - 0.55] }));
+  }
+  // ruote: dietro grandi, davanti piccole su assale oscillante
+  for (const sx of [-1, 1]) parts.push(...T(tractorWheel(rr, rw, 18, 0xe8b02a), { p: [sx * 0.78, rr, rzW], r: [0, sx < 0 ? PI : 0, 0] }));
+  parts.push(part(box(1.2, 0.12, 0.14), grey, { p: [0, fr + 0.02, fzW] }));
+  for (const sx of [-1, 1]) parts.push(...T(tractorWheel(fr, 0.2, 12, 0xe8b02a), { p: [sx * 0.66, fr, fzW], r: [0, sx < 0 ? PI : 0, 0] }));
+  // attacco a tre punti dietro e presa di forza
+  for (const sx of [-1, 1]) parts.push(rod([sx * 0.25, 0.75, rzW - 0.3], [sx * 0.35, 0.45, rzW - 0.9], 0.03, grey, 6));
+  parts.push(rod([0, 1.05, rzW - 0.3], [0, 0.85, rzW - 0.85], 0.025, grey, 6));
+  parts.push(part(cyl(0.04, 0.04, 0.12, 8), CHROME, { p: [0, 0.7, rzW - 0.4], r: [PI / 2, 0, 0] }));
+  // fango e ruggine
+  for (let i = 0; i < 6; i++) {
+    const sx = R0() < 0.5 ? -1 : 1;
+    parts.push(...rust(0.04 + R0() * 0.06, 631 + i, { p: [sx * 0.363, 1.05 + R0() * 0.25, 0.3 + R0() * 1.1], r: [0, (sx * PI) / 2, R0() * 3] }));
+  }
+  for (let i = 0; i < 3; i++) parts.push(spot(0.08 + R0() * 0.06, 640 + i, 0x5a4630, { p: [(R0() - 0.5) * 0.4, 1.461, 0.4 + R0() * 0.9], r: [-PI / 2, 0, R0() * 3] }));
+  return finish(T(parts, { r: [0.0, 0, 0.025] }), 630, { dirt: 0.35, ao: 0.3, tint: 0x5a4630 });
+}
+
+// ---------------------------------------------------------------- varietà: colossali (tier 6)
+/** Trave a sezione rettangolare da a a b (w lungo x locale, d lungo z locale). */
+function beam(a: V3t, b: V3t, w: number, d: number, color: number, r = 0.02): G {
+  const A = new V3(...a), B = new V3(...b);
+  const dir = B.clone().sub(A);
+  const len = dir.length();
+  dir.normalize();
+  const ref = Math.abs(dir.z) < 0.9 ? new V3(0, 0, 1) : new V3(1, 0, 0);
+  const x = new V3().crossVectors(dir, ref).normalize();
+  const z = new V3().crossVectors(x, dir);
+  const m = new THREE.Matrix4().makeBasis(x, dir, z).setPosition(A.add(B).multiplyScalar(0.5));
+  const g = part(rbox(w, len, d, r, 1), color);
+  g.applyMatrix4(m);
+  return g;
+}
+
+function mAutobus(): G {
+  const L0 = 12, W = 2.5, y0 = 0.4, y1 = 3.0;
+  const orange = 0xe8701f, orangeD = 0xc85d18, black = 0x1d1f22, grey = 0x8a9097;
+  const R0 = rng(650);
+  const H = y1 - y0, zf = L0 / 2, zr = -L0 / 2;
+  const parts: Parts = [
+    part(rbox(W, H, L0, 0.14, 2), orange, { p: [0, y0 + H / 2, 0] }),
+    // fascia scura in basso, tetto chiaro col condizionatore e le botole
+    part(rbox(W + 0.02, 0.28, L0 - 0.3, 0.05, 1), 0x3a3c40, { p: [0, y0 + 0.14, 0] }),
+    part(rbox(1.7, 0.28, 2.8, 0.08, 2), 0xd9dad6, { p: [0, y1 + 0.14, -0.5] }),
+    part(rbox(0.9, 0.08, 0.9, 0.03, 1), 0xd9dad6, { p: [0, y1 + 0.04, 3.4] }),
+    part(rbox(0.9, 0.08, 0.9, 0.03, 1), 0xd9dad6, { p: [0, y1 + 0.04, -3.9], r: [0.25, 0, 0] }),
+  ];
+  // finestrini: fascia di vetro con i montanti, alcuni rotti
+  const wy0 = 1.35, wy1 = 2.5, wc = (wy0 + wy1) / 2, wh = wy1 - wy0;
+  for (const sx of [-1, 1]) {
+    parts.push(part(new THREE.PlaneGeometry(L0 - 1.0, wh), GLASS_D, { p: [sx * (W / 2 + 0.003), wc, -0.2], r: [0, (sx * PI) / 2, 0] }));
+    for (let i = 0; i <= 8; i++) parts.push(part(box(0.03, wh + 0.04, 0.12), orange, { p: [sx * (W / 2 + 0.012), wc, -5.7 + i * 1.375] }));
+    parts.push(part(box(0.03, 0.06, L0 - 1.0), black, { p: [sx * (W / 2 + 0.01), wy1 + 0.04, -0.2] }));
+    parts.push(part(box(0.03, 0.06, L0 - 1.0), black, { p: [sx * (W / 2 + 0.01), wy0 - 0.04, -0.2] }));
+    // riflessi
+    for (let i = 0; i < 3; i++) parts.push(part(new THREE.PlaneGeometry(0.2, wh * 0.85), 0x9cc3d6, { p: [sx * (W / 2 + 0.006), wc, -4 + i * 3.1 + R0()], r: [0, (sx * PI) / 2, -0.4 * sx] }));
+  }
+  for (const [sx, z] of [[1, -1.85], [-1, 2.25]] as const) parts.push(part(new THREE.PlaneGeometry(1.2, wh - 0.04), 0xffffff, { p: [sx * (W / 2 + 0.007), wc, z], r: [0, (sx * PI) / 2, 0] }, uvOf('crepe')));
+  // porte sul lato destro (+x): davanti, in mezzo (aperta), dietro
+  for (const [z, open] of [[4.75, false], [0.6, true], [-3.6, false]] as const) {
+    parts.push(part(new THREE.PlaneGeometry(1.25, 2.2), open ? 0x15171a : 0x2a3a44, { p: [W / 2 + 0.004, y0 + 1.15, z], r: [0, PI / 2, 0] }));
+    parts.push(part(box(0.04, 2.25, 0.06), black, { p: [W / 2 + 0.015, y0 + 1.15, z] }));
+    parts.push(part(box(0.04, 2.25, 0.06), black, { p: [W / 2 + 0.015, y0 + 1.15, z - 0.64] }));
+    parts.push(part(box(0.04, 2.25, 0.06), black, { p: [W / 2 + 0.015, y0 + 1.15, z + 0.64] }));
+    parts.push(part(box(0.04, 0.06, 1.3), black, { p: [W / 2 + 0.015, y0 + 2.26, z] }));
+    if (open) {
+      parts.push(part(rbox(0.05, 2.15, 0.6, 0.02, 1), 0x2a3a44, { p: [W / 2 + 0.35, y0 + 1.12, z + 0.85], r: [0, 1.1, 0] }));
+      // gradini e un palo giallo dentro
+      parts.push(part(box(0.5, 0.18, 1.2), 0x3a3c40, { p: [W / 2 - 0.25, y0 + 0.1, z] }));
+      parts.push(rod([W / 2 - 0.4, y0 + 0.1, z], [W / 2 - 0.4, y1 - 0.1, z], 0.025, 0xf2c300, 6));
+    }
+  }
+  // muso: parabrezza, display, fari, paraurti, marchio, targa, tergicristalli, specchi a corna
+  parts.push(part(new THREE.PlaneGeometry(W - 0.2, 1.4, 1, 2), GLASS_D, { p: [0, 1.85, zf + 0.004] }));
+  parts.push(part(new THREE.PlaneGeometry(0.3, 1.2), 0x9cc3d6, { p: [-0.5, 1.85, zf + 0.007], r: [0, 0, -0.45] }));
+  parts.push(decal('bus_dest', W - 0.4, 0.22, { p: [0, 2.72, zf + 0.006] }));
+  parts.push(part(box(W - 0.3, 0.05, 0.03), black, { p: [0, 2.58, zf + 0.01] }));
+  parts.push(rod([-0.9, 1.2, zf + 0.02], [-0.1, 1.55, zf + 0.02], 0.015, black, 4));
+  parts.push(rod([0.1, 1.2, zf + 0.02], [0.9, 1.5, zf + 0.02], 0.015, black, 4));
+  for (const sx of [-1, 1]) {
+    parts.push(part(rbox(0.42, 0.16, 0.06, 0.03, 1), 0xd8dde2, { p: [sx * 0.88, 0.85, zf] }));
+    parts.push(part(rbox(0.36, 0.11, 0.03, 0.03, 1), 0xfff4c8, { p: [sx * 0.88, 0.85, zf + 0.03] }));
+    parts.push(part(rbox(0.16, 0.4, 0.06, 0.03, 1), 0xc4232a, { p: [sx * 1.0, 0.9, zr] }));
+    // specchi retrovisori a corna
+    parts.push(part(tb([[sx * (W / 2 - 0.1), 2.6, zf - 0.05], [sx * (W / 2 + 0.25), 2.75, zf + 0.25], [sx * (W / 2 + 0.3), 2.3, zf + 0.5]], 0.025, 10, 5), black));
+    parts.push(part(rbox(0.06, 0.4, 0.22, 0.03, 1), black, { p: [sx * (W / 2 + 0.3), 2.1, zf + 0.5] }));
+  }
+  parts.push(part(rbox(W + 0.04, 0.35, 0.16, 0.06, 1), 0x3a3c40, { p: [0, y0 + 0.17, zf + 0.02] }));
+  parts.push(decal('iveko', 0.4, 0.1, { p: [0, 1.05, zf + 0.004] }));
+  parts.push(decal('plate', 0.52, 0.11, { p: [0, y0 + 0.2, zf + 0.101] }));
+  // coda: lunotto, griglia motore, targa
+  parts.push(part(new THREE.PlaneGeometry(W - 0.6, 0.7), GLASS_D, { p: [0, 2.35, zr - 0.004], r: [0, PI, 0] }));
+  parts.push(part(rbox(W - 0.5, 0.9, 0.04, 0.02, 1), 0x2b2d31, { p: [0, 1.15, zr - 0.01] }));
+  for (let i = 0; i < 8; i++) parts.push(part(box(W - 0.6, 0.03, 0.03), 0x4a4f55, { p: [0, 0.78 + i * 0.1, zr - 0.035] }));
+  parts.push(decal('plate', 0.52, 0.11, { p: [0, 0.55, zr - 0.006], r: [0, PI, 0] }));
+  // pubblicità sul fianco sinistro, scritte sul destro
+  parts.push(decal('bus_ad', 3.4, 0.85, { p: [-W / 2 - 0.004, 0.98, -0.6], r: [0, -PI / 2, 0] }, 0xffffff, 4, 1));
+  parts.push(decal('graffiti', 2.6, 0.9, { p: [W / 2 + 0.004, 0.98, -1.6], r: [0, PI / 2, 0] }, 0xffffff, 4, 1));
+  // passaruota e ruote (gomma anteriore destra a terra)
+  for (const z of [3.65, -2.35])
+    for (const sx of [-1, 1]) {
+      parts.push(part(new THREE.CircleGeometry(0.62, 16, 0, PI), 0x15171a, { p: [sx * (W / 2 + 0.004), 0.42, z], r: [0, (sx * PI) / 2, 0] }));
+      parts.push(part(torus(0.64, 0.07, 5, 14, PI), black, { p: [sx * (W / 2 + 0.02), 0.42, z], r: [0, PI / 2, 0] }));
+      parts.push(...T(carWheel(0.52, 0.3, false, 0xc9ced3), { p: [sx * (W / 2 - 0.08), 0.52, z], r: [0, sx < 0 ? PI : 0, 0] }));
+    }
+  // ruggine e botte
+  for (let i = 0; i < 12; i++) {
+    const sx = R0() < 0.5 ? -1 : 1;
+    parts.push(...rust(0.08 + R0() * 0.12, 651 + i, { p: [sx * (W / 2 + 0.005), y0 + 0.35 + R0() * 0.8, -5.5 + R0() * 11], r: [0, (sx * PI) / 2, R0() * 3] }));
+  }
+  for (let i = 0; i < 5; i++) parts.push(...rust(0.15 + R0() * 0.2, 670 + i, { p: [(R0() - 0.5) * 2, y1 + 0.002, -5 + R0() * 10], r: [-PI / 2, 0, R0() * 3] }));
+  warpParts(parts, (p) => {
+    const e = Math.exp(-((p.z - 5.3) ** 2) / 0.4 - ((p.y - 1.0) ** 2) / 0.3);
+    if (p.x < -1.0) p.x += 0.15 * e;
+  }, 30);
+  return finish(T(parts, { r: [0.0, 0, 0.03] }), 650, { dirt: 0.3, ao: 0.3 });
+}
+
+function mVagone(): G {
+  const Lc = 14, W = 2.85, yb = 1.15, Hb = 2.65, roof = 0.45;
+  const white = 0xf2f2ee, green = 0x1a8f3c, red = 0xd8202a, grey = 0x5a6067, dark = 0x2b2d31;
+  const R0 = rng(680);
+  // sezione: fianchi dritti e tetto a botte, estrusa lungo z
+  const sec = new THREE.Shape();
+  sec.moveTo(-W / 2, 0);
+  sec.lineTo(W / 2, 0);
+  sec.lineTo(W / 2, Hb);
+  sec.quadraticCurveTo(W / 2, Hb + roof, 0, Hb + roof);
+  sec.quadraticCurveTo(-W / 2, Hb + roof, -W / 2, Hb);
+  sec.closePath();
+  const bodyG = new THREE.ExtrudeGeometry(sec, { depth: Lc, bevelEnabled: true, bevelSize: 0.06, bevelThickness: 0.06, bevelSegments: 2, curveSegments: 8 });
+  bodyG.translate(0, 0, -Lc / 2);
+  const parts: Parts = [part(noUv(bodyG), white, { p: [0, yb, 0] })];
+  // strisce, finestrini, porte su entrambi i lati
+  for (const sx of [-1, 1]) {
+    const x = sx * (W / 2 + 0.065);
+    const pl = (w: number, h: number, c: number, y: number, z: number, uv?: [number, number, number, number]) =>
+      part(new THREE.PlaneGeometry(w, h), c, { p: [x, yb + y, z], r: [0, (sx * PI) / 2, 0] }, uv);
+    parts.push(pl(Lc - 0.2, 0.22, green, 0.55, 0));
+    parts.push(pl(Lc - 0.2, 0.06, red, 0.75, 0));
+    parts.push(pl(Lc - 3.4, 0.82, dark, 1.6, 0));
+    for (let i = 0; i < 10; i++) parts.push(part(box(0.02, 0.86, 0.12), white, { p: [x + sx * 0.005, yb + 1.6, -5.25 + i * 1.166] }));
+    parts.push(part(box(0.02, 0.05, Lc - 3.4), 0x9aa1a8, { p: [x + sx * 0.006, yb + 1.18, 0] }));
+    for (const z of [-5.95, 5.95]) {
+      parts.push(pl(1.2, 2.2, green, 1.15, z));
+      parts.push(part(new THREE.PlaneGeometry(0.35, 0.6), GLASS_D, { p: [x + sx * 0.003, yb + 1.75, z - 0.25], r: [0, (sx * PI) / 2, 0] }));
+      parts.push(part(new THREE.PlaneGeometry(0.35, 0.6), GLASS_D, { p: [x + sx * 0.003, yb + 1.75, z + 0.25], r: [0, (sx * PI) / 2, 0] }));
+      parts.push(part(box(0.02, 2.2, 0.03), dark, { p: [x + sx * 0.004, yb + 1.15, z] }));
+      for (const dz of [-0.62, 0.62]) parts.push(rod([x + sx * 0.06, yb + 0.5, z + dz], [x + sx * 0.06, yb + 1.9, z + dz], 0.02, 0xc9ced3, 5));
+    }
+    parts.push(decal('trenitaglia', 2.2, 0.26, { p: [x + sx * 0.002, yb + 0.95, sx * 2.2], r: [0, (sx * PI) / 2, 0] }, 0xffffff, 2, 1));
+    // numero di carrozza
+    parts.push(pl(0.35, 0.35, 0xffffff, 2.3, sx * -4.7, subUv('stickers', 3, 2, 2)));
+  }
+  parts.push(decal('graffiti', 5.0, 1.3, { p: [W / 2 + 0.07, yb + 0.72, -1.8], r: [0, PI / 2, 0] }, 0xffffff, 4, 1));
+  parts.push(decal('graffiti', 3.6, 1.0, { p: [-W / 2 - 0.07, yb + 0.6, 3.2], r: [0, -PI / 2, 0] }, 0xffffff, 4, 1));
+  // testate: mantice, porta d'intercomunicazione, respingenti, gancio
+  for (const sz of [-1, 1]) {
+    const z = sz * (Lc / 2 + 0.06);
+    parts.push(part(rbox(1.2, 2.3, 0.3, 0.08, 2), 0x23262a, { p: [0, yb + 1.25, z + sz * 0.12] }));
+    for (let i = 0; i < 6; i++) parts.push(part(box(1.24, 0.03, 0.31), 0x3a3d42, { p: [0, yb + 0.25 + i * 0.4, z + sz * 0.12] }));
+    for (const sx of [-1, 1]) {
+      parts.push(part(cyl(0.12, 0.12, 0.45, 12), grey, { p: [sx * 0.88, yb - 0.1, z + sz * 0.22], r: [PI / 2, 0, 0] }));
+      parts.push(part(cyl(0.22, 0.22, 0.04, 16), 0x9aa1a8, { p: [sx * 0.88, yb - 0.1, z + sz * 0.45], r: [PI / 2, 0, 0] }));
+      parts.push(part(rbox(0.16, 0.16, 0.05, 0.03, 1), red, { p: [sx * 1.15, yb + 0.35, z + sz * 0.01] }));
+    }
+    parts.push(rod([0, yb - 0.1, z], [0, yb - 0.1, z + sz * 0.5], 0.06, dark, 8));
+  }
+  // tetto: due condizionatori
+  for (const z of [-3.5, 3.5]) parts.push(part(rbox(1.6, 0.3, 2.4, 0.08, 1), 0xb9bdc0, { p: [0, yb + Hb + roof - 0.05, z] }));
+  // sottocassa: casse grigie, carrelli con le sale montate
+  for (let i = 0; i < 4; i++) parts.push(part(rbox(1.8, 0.45, 1.1, 0.04, 1), grey, { p: [0, yb - 0.25, -2.6 + i * 1.7] }));
+  for (const zb of [-4.9, 4.9]) {
+    parts.push(part(rbox(2.2, 0.32, 2.7, 0.05, 1), dark, { p: [0, 0.72, zb] }));
+    for (const sx of [-1, 1]) for (const dz of [-0.6, 0.6]) parts.push(part(cyl(0.12, 0.12, 0.35, 8), 0x8a6040, { p: [sx * 0.95, 0.95, zb + dz] }));
+    for (const dz of [-1.05, 1.05]) {
+      parts.push(rod([-0.85, 0.46, zb + dz], [0.85, 0.46, zb + dz], 0.07, grey, 8));
+      for (const sx of [-1, 1]) {
+        parts.push(part(cyl(0.46, 0.46, 0.12, 18), 0x6a5040, { p: [sx * 0.75, 0.46, zb + dz], r: [0, 0, PI / 2] }));
+        parts.push(part(cyl(0.5, 0.5, 0.03, 18), 0x4a3a30, { p: [sx * 0.69, 0.46, zb + dz], r: [0, 0, PI / 2] }));
+      }
+    }
+  }
+  // un pezzo di binario sotto, storto
+  const track: Parts = [];
+  for (const sx of [-1, 1]) {
+    track.push(part(box(0.07, 0.15, 16), 0x7a6a5a, { p: [sx * 0.75, -0.05, 0] }));
+    track.push(part(box(0.14, 0.03, 16), 0x6a5a4a, { p: [sx * 0.75, -0.12, 0] }));
+  }
+  for (let i = 0; i < 24; i++) track.push(part(box(2.5, 0.16, 0.26), 0x8a7a64, { p: [0, -0.2, -7.6 + i * 0.66], r: [0, (R0() - 0.5) * 0.08, 0] }));
+  T(track, { r: [0, 0.05, 0], p: [0.3, 0, 0] });
+  // ruggine e sporco
+  for (let i = 0; i < 10; i++) {
+    const sx = R0() < 0.5 ? -1 : 1;
+    parts.push(...rust(0.1 + R0() * 0.15, 681 + i, { p: [sx * (W / 2 + 0.068), yb + 0.15 + R0() * 0.3, -6 + R0() * 12], r: [0, (sx * PI) / 2, R0() * 3] }));
+  }
+  // deragliato: la cassa si piega su un fianco, appoggiata al binario
+  T(parts, { r: [0, 0, 0.09], p: [0, 0.18, 0] });
+  return finish([...parts, ...track], 680, { dirt: 0.3, ao: 0.3, tint: 0x5a4a38 });
+}
+
+function mEscavatore(): G {
+  const yel = 0xf2b705, yelD = 0xd29a04, dark = 0x2b2d31, steel = 0x5a6067;
+  const R0 = rng(690);
+  const parts: Parts = [];
+  // cingoli: profilo a stadio estruso, costole, ruote
+  const tl = 3.6, th = 0.85, tr = th / 2;
+  const stadium: [number, number][] = [];
+  for (let i = 0; i <= 8; i++) {
+    const a = -PI / 2 + (i / 8) * PI;
+    stadium.push([tl / 2 - tr + Math.cos(a) * tr, tr + Math.sin(a) * tr]);
+  }
+  for (let i = 0; i <= 8; i++) {
+    const a = PI / 2 + (i / 8) * PI;
+    stadium.push([-tl / 2 + tr + Math.cos(a) * tr, tr + Math.sin(a) * tr]);
+  }
+  for (const sx of [-1, 1]) {
+    const x = sx * 1.05;
+    parts.push(part(sideExtrude(stadium, 0.6, 0.02, 2), dark, { p: [x, 0, 0] }));
+    parts.push(part(rbox(0.5, 0.42, tl - 0.8, 0.06, 1), yelD, { p: [x, tr, 0] }));
+    for (const z of [tl / 2 - tr, -(tl / 2 - tr)]) parts.push(part(cyl(tr - 0.06, tr - 0.06, 0.62, 16), steel, { p: [x, tr, z], r: [0, 0, PI / 2] }));
+    for (let i = 0; i < 5; i++) parts.push(part(cyl(0.11, 0.11, 0.62, 10), steel, { p: [x, 0.14, -1.0 + i * 0.5], r: [0, 0, PI / 2] }));
+    for (let i = 0; i < 14; i++) {
+      const z = -tl / 2 + tr + (i / 13) * (tl - 2 * tr);
+      parts.push(part(box(0.62, 0.05, 0.06), 0x1d1f22, { p: [x, th + 0.02, z] }));
+      parts.push(part(box(0.62, 0.05, 0.06), 0x1d1f22, { p: [x, -0.02, z] }));
+    }
+  }
+  parts.push(part(box(1.5, 0.35, 1.4), yelD, { p: [0, 0.55, 0] }));
+  // torretta girata: casa, contrappeso, cabina, braccio a terra
+  const up: Parts = [
+    part(cyl(0.85, 0.85, 0.16, 20), dark, { p: [0, 0.08, 0] }),
+    part(rbox(2.4, 0.95, 2.4, 0.08, 2), yel, { p: [0.0, 0.62, -0.35] }),
+    part(rbox(2.4, 0.85, 0.6, 0.25, 2), yelD, { p: [0, 0.6, -1.75] }),
+    decal('kaputtpillar', 1.6, 0.27, { p: [0, 0.65, -2.052], r: [0, PI, 0] }),
+    // cofano motore con le griglie e lo scarico
+    part(rbox(1.2, 0.08, 1.0, 0.03, 1), yelD, { p: [0.5, 1.12, -1.0] }),
+    rod([0.85, 1.1, -0.7], [0.85, 1.65, -0.7], 0.06, dark, 8),
+  ];
+  for (let i = 0; i < 6; i++) up.push(part(box(1.0, 0.012, 0.04), dark, { p: [0.5, 1.165, -1.4 + i * 0.15] }));
+  // cabina a sinistra davanti
+  const cx = -0.7, cz = 0.4, cyb = 1.1;
+  up.push(part(rbox(0.95, 1.55, 1.3, 0.08, 2), yel, { p: [cx, cyb + 0.77, cz] }));
+  up.push(part(rbox(0.97, 0.12, 1.32, 0.04, 1), dark, { p: [cx, cyb + 0.06, cz] }));
+  up.push(part(new THREE.PlaneGeometry(0.8, 1.2), 0xffffff, { p: [cx, cyb + 0.85, cz + 0.652] }, uvOf('crepe')));
+  for (const sx of [-1, 1]) {
+    up.push(part(new THREE.PlaneGeometry(1.1, 1.0), 0x3d5868, { p: [cx + sx * 0.477, cyb + 0.95, cz], r: [0, (sx * PI) / 2, 0] }));
+    up.push(part(new THREE.PlaneGeometry(0.06, 1.0), yel, { p: [cx + sx * 0.479, cyb + 0.95, cz + 0.1], r: [0, (sx * PI) / 2, 0] }));
+  }
+  up.push(part(new THREE.PlaneGeometry(0.8, 0.6), 0x3d5868, { p: [cx, cyb + 1.1, cz - 0.652], r: [0, PI, 0] }));
+  up.push(part(new THREE.PlaneGeometry(0.24, 0.18), 0xffffff, { p: [cx - 0.479, cyb + 0.75, cz + 0.2], r: [0, -PI / 2, 0.08] }, uvOf('vendesi')));
+  up.push(part(new THREE.PlaneGeometry(0.15, 0.9), 0x9cc3d6, { p: [cx + 0.479, cyb + 0.95, cz - 0.2], r: [0, PI / 2, -0.4] }));
+  up.push(part(rbox(0.5, 0.06, 0.5, 0.02, 1), dark, { p: [cx, cyb + 1.57, cz] }));
+  // sedile dietro il vetro
+  up.push(part(rbox(0.45, 0.5, 0.1, 0.04, 1), dark, { p: [cx, cyb + 0.6, cz - 0.3] }));
+  // corrimano
+  up.push(rod([0.2, 1.2, -1.6], [0.2, 1.2, 0.3], 0.025, yelD, 6));
+  // braccio: due tronchi, cilindri idraulici, benna sul terreno
+  const P0: V3t = [0.35, 0.8, 0.9], P1: V3t = [0.35, 2.7, 2.7], P2: V3t = [0.35, 0.9, 4.4];
+  up.push(beam(P0, P1, 0.42, 0.55, yel));
+  up.push(beam(P1, P2, 0.34, 0.45, yel));
+  up.push(part(cyl(0.18, 0.18, 0.5, 12), dark, { p: P1, r: [0, 0, PI / 2] }));
+  for (const sx of [-1, 1]) up.push(orient(decal('kaputtpillar', 1.6, 0.27, {}), [0.35 + sx * 0.212, 1.8, 1.82], [0, 1.9 * -sx, 1.8 * -sx], [sx, 0, 0]));
+  const cylH = (a: V3t, b: V3t, r: number) => {
+    const m: V3t = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    up.push(rod(a, m, r, yelD, 10), rod(m, b, r * 0.55, CHROME, 8));
+  };
+  for (const dx of [-0.3, 0.3]) cylH([0.35 + dx, 0.7, 0.95], [0.35 + dx, 1.85, 2.0], 0.09);
+  cylH([0.35, 2.35, 1.6], [0.35, 3.15, 2.75], 0.08);
+  cylH([0.35, 2.4, 3.05], [0.35, 1.25, 4.2], 0.07);
+  // benna: guscio a C con i denti
+  const bk = sideExtrude([[0, 0], [0.55, -0.05], [0.8, 0.15], [0.85, 0.45], [0.7, 0.7], [0.45, 0.8], [0.35, 0.6], [0.6, 0.45], [0.58, 0.2], [0.35, 0.12], [0.05, 0.15]], 1.0, 0.03, 4);
+  up.push(...T([part(bk, yelD)], { p: [0.35, 0.0, 4.15] }));
+  for (let i = 0; i < 5; i++) up.push(part(cone(0.05, 0.18, 6), steel, { p: [-0.05 + i * 0.2, 0.05, 4.72], r: [PI / 2 + 0.25, 0, 0] }));
+  // ruggine sul braccio e sulla casa
+  for (let i = 0; i < 8; i++) up.push(...rust(0.08 + R0() * 0.12, 691 + i, { p: [1.2015, 0.3 + R0() * 0.6, -1.2 + R0() * 1.6], r: [0, PI / 2, R0() * 3] }));
+  T(up, { p: [0, 0.75, -0.1], r: [0, 0.55, 0] });
+  parts.push(...up);
+  return finish(T(parts, { r: [0.02, 0, -0.03] }), 690, { dirt: 0.35, ao: 0.3, tint: 0x5a4630 });
+}
+
 // ---------------------------------------------------------------- registro
 const BUILDERS: Record<string, () => G> = {
   lattina: mLattina,
@@ -1603,6 +2944,24 @@ const BUILDERS: Record<string, () => G> = {
   furgone: mFurgone,
   container: mContainer,
   insegna: mInsegna,
+  bici: mBici,
+  materasso: mMaterasso,
+  carrello: mCarrello,
+  valigia: mValigia,
+  vernice: mVernice,
+  ventilatore: mVentilatore,
+  lavastoviglie: mLavastoviglie,
+  armadio: mArmadio,
+  vespina: mVespina,
+  condizionatore: mCondizionatore,
+  pianoforte: mPianoforte,
+  ape: mApe,
+  barca: mBarca,
+  cabina: mCabina,
+  trattore: mTrattore,
+  autobus: mAutobus,
+  vagone: mVagone,
+  escavatore: mEscavatore,
 };
 
 const cache = new Map<string, G>();

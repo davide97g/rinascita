@@ -16,7 +16,8 @@ const PAD = 16; // spazio tra le etichette: ognuna allarga il suo sfondo di 8 px
 type Draw = (c: CanvasRenderingContext2D, w: number, h: number) => void;
 type Slot = { key: string; w: number; h: number; draw: Draw };
 // etichette grandi disegnate in coordinate logiche e rimpicciolite nell'atlante
-const SCALE: Record<string, number> = { marsk: 0.75, dhm: 0.75, vend_front: 0.75, vend_side: 0.75, pizza: 0.75, pirello: 0.75, marsk_door: 0.67, dhm_back: 0.67, mcd_sign: 0.75, prongles: 0.75, loys: 0.8 };
+// le etichette di lattine e bicchieri (oggetti da 10 cm) erano molto più dense di tutte le altre: 0.65 basta e libera spazio
+const SCALE: Record<string, number> = { moca_can: 0.65, redbue_can: 0.65, mcd_cup: 0.65, amazzone: 0.65, marsk: 0.75, dhm: 0.75, vend_front: 0.75, vend_side: 0.75, pizza: 0.75, pirello: 0.75, marsk_door: 0.67, dhm_back: 0.67, mcd_sign: 0.75, prongles: 0.75, loys: 0.8, materasso: 0.5, stickers: 0.5, ikae_manual: 0.5, spartito: 0.5, bolfix: 0.6, bosh: 0.6, piano_keys: 0.5, energia: 0.7, imetto: 0.6, permaflop: 0.7, daikon: 0.7, vespina: 0.7, piaggiola: 0.6, rivva_deck: 0.5, rivva: 0.75, telefono: 0.6, crepe: 0.5, phone_face: 0.6, lambroghino: 0.6, bus_ad: 0.6, graffiti: 0.75, trenitaglia: 0.6, kaputtpillar: 0.6, vendesi: 0.8 };
 const kOf = (key: string) => SCALE[key] ?? 1;
 
 // ---------- font (di sistema, nessun caricamento) ----------
@@ -1079,28 +1080,633 @@ const SLOTS: Slot[] = [
       mocaLogo(c, w * 0.75, h * 0.42, 58, '#fff', w * 0.42);
     },
   },
+  // ---------- varietà: ingombranti ----------
+  {
+    key: 'bianchetti', w: 256, h: 40, draw(c, w, h) {
+      bg(c, w, h, '#7fcfbf');
+      text(c, 'Bianchetti', w * 0.56, h * 0.54, `italic 900 30px ${BLACK}`, '#1d1f22', { maxW: w * 0.72, skew: -0.1 });
+      // aquilotto stilizzato in uno scudetto
+      c.fillStyle = '#1d1f22';
+      c.beginPath();
+      c.moveTo(10, 6);
+      c.lineTo(38, 6);
+      c.lineTo(38, 24);
+      c.quadraticCurveTo(24, 38, 10, 24);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#7fcfbf';
+      c.beginPath();
+      c.moveTo(14, 12);
+      c.lineTo(24, 20);
+      c.lineTo(34, 12);
+      c.lineTo(24, 28);
+      c.closePath();
+      c.fill();
+    },
+  },
+  {
+    key: 'materasso', w: 256, h: 512, draw(c, w, h) {
+      // trapuntato a rombi con le cuciture, il marchio ricamato, aloni
+      bg(c, w, h, '#f1ede3');
+      c.strokeStyle = 'rgba(140,150,170,0.55)';
+      c.lineWidth = 2;
+      c.setLineDash([5, 4]);
+      for (let i = -12; i < 24; i++) {
+        c.beginPath();
+        c.moveTo(i * 40, 0);
+        c.lineTo(i * 40 + h * 0.5, h);
+        c.stroke();
+        c.beginPath();
+        c.moveTo(i * 40, 0);
+        c.lineTo(i * 40 - h * 0.5, h);
+        c.stroke();
+      }
+      c.setLineDash([]);
+      for (let i = -6; i < 12; i++)
+        for (let j = 0; j < 14; j++) {
+          c.fillStyle = 'rgba(120,130,150,0.35)';
+          c.beginPath();
+          c.arc(i * 40 + (j % 2) * 20, j * 40, 3, 0, Math.PI * 2);
+          c.fill();
+        }
+      c.strokeStyle = '#6f86a8';
+      c.lineWidth = 6;
+      c.strokeRect(10, 10, w - 20, h - 20);
+      rr(c, w / 2 - 70, 30, 140, 34, 8);
+      c.fillStyle = '#6f86a8';
+      c.fill();
+      text(c, 'Permaflop', w / 2, 48, `italic bold 26px ${SCRIPT}`, '#fff', { maxW: 128 });
+      grime(c, w, h, 211, 12, 'rgba(160,130,60,', 0.4);
+    },
+  },
+  {
+    key: 'permaflop', w: 128, h: 128, draw(c, w, h) {
+      bg(c, w, h, '#fbfaf5');
+      text(c, 'Permaflop', w / 2, 20, `italic bold 26px ${SCRIPT}`, '#6f86a8', { maxW: w - 16 });
+      text(c, 'NON RIMUOVERE', w / 2, 46, `900 13px ${BLACK}`, '#c0392b');
+      text(c, 'QUESTA ETICHETTA', w / 2, 61, `900 11px ${BLACK}`, '#c0392b', { maxW: w - 14 });
+      text(c, 'PENA DI LEGGE', w / 2, 76, `bold 11px ${SANS}`, '#333');
+      for (let i = 0; i < 3; i++) {
+        c.fillStyle = '#999';
+        c.fillRect(14, 90 + i * 9, 60 + ((i * 23) % 40), 3);
+      }
+    },
+  },
+  {
+    key: 'essebunga', w: 256, h: 32, draw(c, w, h) {
+      bg(c, w, h, '#1f4fa8');
+      text(c, 'essebunga', w * 0.46, h * 0.55, `italic 900 25px ${ROUND}`, '#ffd21a', { maxW: w * 0.72 });
+      c.fillStyle = '#e2312d';
+      c.beginPath();
+      c.arc(w * 0.9, h / 2, 9, 0, Math.PI * 2);
+      c.fill();
+    },
+  },
+  {
+    key: 'samsorite', w: 128, h: 32, draw(c, w, h) {
+      bg(c, w, h, vgrad(c, h, [[0, '#e9ecef'], [0.5, '#a7aeb6'], [1, '#d9dde1']]));
+      text(c, 'SAMSORITE', w / 2, h / 2 + 1, `900 18px ${BLACK}`, '#1e2a3a', { maxW: w - 12 });
+    },
+  },
+  {
+    key: 'stickers', w: 256, h: 256, draw(c, w, h) {
+      // quattro adesivi da viaggio, uno per quarto
+      bg(c, w, h, '#f5f0e1');
+      const q = [[0, 0], [128, 0], [0, 128], [128, 128]];
+      // 1: Rimini
+      c.save(); c.translate(q[0][0], q[0][1]);
+      c.fillStyle = '#2a8fd4'; c.beginPath(); c.arc(64, 64, 58, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#ffcf3a'; c.beginPath(); c.arc(64, 52, 22, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#fff'; c.fillRect(10, 76, 108, 8);
+      text(c, 'RIMINI', 64, 100, `900 24px ${BLACK}`, '#fff');
+      c.restore();
+      // 2: Lourdes (con la bottiglietta)
+      c.save(); c.translate(q[1][0], q[1][1]);
+      c.fillStyle = '#ffffff'; rr(c, 8, 18, 112, 92, 12); c.fill();
+      c.strokeStyle = '#3a63b8'; c.lineWidth = 5; c.stroke();
+      text(c, 'LOURDES', 64, 46, `900 22px ${BLACK}`, '#3a63b8');
+      text(c, 'souvenir', 64, 78, `italic bold 22px ${SCRIPT}`, '#c0392b');
+      c.restore();
+      // 3: Bibione
+      c.save(); c.translate(q[2][0], q[2][1]);
+      c.fillStyle = '#ff7a3d'; rr(c, 6, 26, 116, 76, 38); c.fill();
+      text(c, 'BIBIONE', 64, 58, `italic 900 24px ${BLACK}`, '#fff', { maxW: 104 });
+      text(c, '★ 1994 ★', 64, 84, `bold 14px ${SANS}`, '#fff');
+      c.restore();
+      // 4: etichetta bagaglio
+      c.save(); c.translate(q[3][0], q[3][1]);
+      c.fillStyle = '#ffffff'; c.fillRect(10, 10, 108, 108);
+      c.fillStyle = '#0d6b3a'; c.fillRect(10, 10, 108, 26);
+      text(c, 'FCO → BGY', 64, 24, `bold 15px ${SANS}`, '#fff');
+      text(c, 'PERSO', 64, 60, `900 30px ${BLACK}`, '#c0392b');
+      barcode(c, 18, 82, 92, 28, 41);
+      c.restore();
+      grime(c, w, h, 212, 10, 'rgba(90,70,40,', 0.25);
+    },
+  },
+  {
+    key: 'bolfix', w: 512, h: 128, draw(c, w, h) {
+      bg(c, w, h, '#f4f2ec');
+      c.fillStyle = '#1d4fa0';
+      c.fillRect(-8, h * 0.62, w + 16, h * 0.38 + 8);
+      for (const cx of [w * 0.25, w * 0.75]) {
+        c.fillStyle = '#ff6b1a';
+        rr(c, cx - 100, 10, 200, 62, 14);
+        c.fill();
+        text(c, 'BOLFIX', cx, 43, `italic 900 46px ${BLACK}`, '#fff', { maxW: 180 });
+        text(c, 'SMALTO MURALE · VERDE RAMARRO', cx, h * 0.8, `bold 13px ${SANS}`, '#fff', { maxW: 220 });
+      }
+      // campione di colore
+      c.fillStyle = '#2e9c4f';
+      c.fillRect(w * 0.47, 14, 28, 52);
+      c.fillRect(w * 0.97, 14, 28, 52);
+      grime(c, w, h, 213, 12, 'rgba(46,156,79,', 0.6);
+    },
+  },
+  {
+    key: 'imetto', w: 128, h: 128, draw(c, w, h) {
+      bg(c, w, h, '#f1efe8');
+      c.fillStyle = '#2a8fd4';
+      c.beginPath();
+      c.arc(w / 2, h / 2, 56, 0, Math.PI * 2);
+      c.fill();
+      text(c, 'imetto', w / 2, h / 2 + 2, `italic 900 30px ${ROUND}`, '#fff', { maxW: 100 });
+    },
+  },
+  {
+    key: 'energia', w: 128, h: 192, draw(c, w, h) {
+      // etichetta energetica: frecce colorate dalla A alla G, la freccia nera indica… la G
+      bg(c, w, h, '#ffffff');
+      c.fillStyle = '#1f4fbf';
+      c.fillRect(0, 0, w, 22);
+      text(c, 'ENERGIA', w / 2, 12, `900 14px ${BLACK}`, '#fff');
+      const cols = ['#00a651', '#50b848', '#bed630', '#fff200', '#fdb913', '#f37021', '#ed1c24'];
+      for (let i = 0; i < 7; i++) {
+        const y = 30 + i * 19, l = 40 + i * 9;
+        c.fillStyle = cols[i];
+        c.beginPath();
+        c.moveTo(8, y);
+        c.lineTo(8 + l, y);
+        c.lineTo(16 + l, y + 8);
+        c.lineTo(8 + l, y + 16);
+        c.lineTo(8, y + 16);
+        c.fill();
+        text(c, 'ABCDEFG'[i], 16, y + 9, `900 13px ${BLACK}`, '#fff');
+      }
+      c.fillStyle = '#111';
+      c.beginPath();
+      c.moveTo(w - 6, 144);
+      c.lineTo(w - 36, 144);
+      c.lineTo(w - 46, 152);
+      c.lineTo(w - 36, 160);
+      c.lineTo(w - 6, 160);
+      c.fill();
+      text(c, 'G', w - 20, 153, `900 14px ${BLACK}`, '#fff');
+      text(c, '9999 kWh/annum', w / 2, h - 14, `bold 11px ${SANS}`, '#111');
+    },
+  },
+  {
+    key: 'bosh', w: 512, h: 64, draw(c, w, h) {
+      bg(c, w, h, vgrad(c, h, [[0, '#d9dde1'], [0.5, '#b9c0c7'], [1, '#cfd4d9']]));
+      c.fillStyle = '#c8102e';
+      c.beginPath();
+      c.arc(40, h / 2, 22, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#fff';
+      c.lineWidth = 4;
+      c.beginPath();
+      c.arc(40, h / 2, 13, 0, Math.PI * 2);
+      c.moveTo(27, h / 2);
+      c.lineTo(53, h / 2);
+      c.stroke();
+      text(c, 'BOSH', 115, h / 2 + 2, `900 36px ${BLACK}`, '#c8102e');
+      // display e tasti
+      c.fillStyle = '#111820';
+      rr(c, 220, 14, 110, 36, 6);
+      c.fill();
+      text(c, '0:00', 275, 33, 'bold 24px Menlo, monospace', '#ff5a3d');
+      for (let i = 0; i < 4; i++) {
+        c.fillStyle = '#8a929b';
+        c.beginPath();
+        c.arc(360 + i * 38, h / 2, 10, 0, Math.PI * 2);
+        c.fill();
+      }
+    },
+  },
+  {
+    key: 'ikae_manual', w: 192, h: 256, draw(c, w, h) {
+      // libretto di montaggio: omino perplesso, punto di domanda, brugola
+      bg(c, w, h, '#ffffff');
+      text(c, 'PÖX', w / 2, 26, `900 30px ${BLACK}`, '#111');
+      c.strokeStyle = '#111';
+      c.lineWidth = 3;
+      c.lineCap = 'round';
+      // omino
+      c.beginPath();
+      c.arc(70, 90, 16, 0, Math.PI * 2);
+      c.moveTo(70, 106);
+      c.lineTo(70, 160);
+      c.moveTo(70, 120);
+      c.lineTo(45, 140);
+      c.moveTo(70, 120);
+      c.lineTo(98, 112);
+      c.moveTo(70, 160);
+      c.lineTo(52, 200);
+      c.moveTo(70, 160);
+      c.lineTo(88, 200);
+      c.stroke();
+      text(c, '?', 135, 85, `900 60px ${BLACK}`, '#111');
+      // pezzi e brugola
+      c.strokeRect(110, 150, 60, 30);
+      c.beginPath();
+      c.moveTo(110, 210);
+      c.lineTo(160, 210);
+      c.lineTo(160, 228);
+      c.stroke();
+      text(c, '1x', 140, 240, `bold 16px ${SANS}`, '#111');
+      grime(c, w, h, 214, 8, 'rgba(90,70,40,', 0.3);
+    },
+  },
+  {
+    key: 'vespina', w: 256, h: 64, draw(c, w, h) {
+      bg(c, w, h, '#8fbfd9');
+      text(c, 'Vespina', w / 2, h * 0.55, `italic bold 52px ${SCRIPT}`, '#e9edf1', { stroke: '#5a6470', sw: 3, maxW: w - 20 });
+    },
+  },
+  {
+    key: 'daikon', w: 256, h: 64, draw(c, w, h) {
+      bg(c, w, h, '#eeeeea');
+      // ravanello stilizzato
+      c.fillStyle = '#ffffff';
+      c.strokeStyle = '#2a7fd0';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.ellipse(30, 38, 12, 20, 0.2, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#3aa655';
+      c.beginPath();
+      c.ellipse(26, 12, 6, 12, -0.5, 0, Math.PI * 2);
+      c.ellipse(38, 12, 6, 12, 0.5, 0, Math.PI * 2);
+      c.fill();
+      text(c, 'DAIKON', 148, 34, `900 40px ${BLACK}`, '#2a7fd0', { maxW: 180 });
+    },
+  },
+  {
+    key: 'piano_keys', w: 512, h: 64, draw(c, w, h) {
+      bg(c, w, h, '#f6f2e6');
+      const n = 36, kw = w / n;
+      c.fillStyle = '#7d776a';
+      for (let i = 1; i < n; i++) c.fillRect(i * kw - 1, 0, 2, h);
+      grime(c, w, h, 215, 14, 'rgba(120,100,60,', 0.4);
+    },
+  },
+  {
+    key: 'fazzoletti', w: 256, h: 48, draw(c, w, h) {
+      bg(c, w, h, '#1c1a1c');
+      text(c, 'Fazzoletti', w / 2, h / 2 + 2, `italic bold 40px ${SCRIPT}`, '#d8b45a', { maxW: w - 20 });
+    },
+  },
+  {
+    key: 'spartito', w: 256, h: 192, draw(c, w, h) {
+      bg(c, w, h, '#f4efdf');
+      text(c, 'Per Elisa (quasi)', w / 2, 18, `italic bold 16px ${SANS}`, '#222');
+      c.strokeStyle = '#333';
+      c.lineWidth = 1.2;
+      const r = rnd(216);
+      for (let s = 0; s < 4; s++) {
+        const y0 = 40 + s * 38;
+        for (let l = 0; l < 5; l++) {
+          c.beginPath();
+          c.moveTo(12, y0 + l * 5);
+          c.lineTo(w - 12, y0 + l * 5);
+          c.stroke();
+        }
+        for (let k = 0; k < 12; k++) {
+          const x = 30 + k * 18, y = y0 + Math.floor(r() * 9) * 2.5;
+          c.fillStyle = '#111';
+          c.beginPath();
+          c.ellipse(x, y, 3.5, 2.6, -0.4, 0, Math.PI * 2);
+          c.fill();
+          c.fillRect(x + 2.6, y - 14, 1.2, 14);
+        }
+      }
+      grime(c, w, h, 217, 8, 'rgba(120,90,40,', 0.35);
+    },
+  },
+  {
+    key: 'piaggiola', w: 256, h: 64, draw(c, w, h) {
+      bg(c, w, h, vgrad(c, h, [[0, '#eef1f4'], [0.5, '#aab2bb'], [1, '#dfe3e7']]));
+      c.fillStyle = '#1b3f8f';
+      rr(c, 6, 6, w - 12, h - 12, 26);
+      c.fill();
+      text(c, 'Piaggiola', w / 2, h / 2 + 2, `italic 900 34px ${BLACK}`, '#eef1f4', { maxW: w - 40 });
+    },
+  },
+  {
+    key: 'rivva_deck', w: 256, h: 512, draw(c, w, h) {
+      // coperta di mogano a doghe lungo la barca, comenti chiari, una riga centrale
+      bg(c, w, h, vgrad(c, h, [[0, '#8a4524'], [0.5, '#9c5430'], [1, '#86411f']]));
+      const r = rnd(218);
+      for (let i = 0; i < 14; i++) {
+        const x = (i / 14) * w;
+        c.fillStyle = `rgba(${110 + r() * 50},${50 + r() * 25},${25 + r() * 15},0.5)`;
+        c.fillRect(x, 0, w / 14, h);
+        c.fillStyle = '#efe6cf';
+        c.fillRect(x - 1, 0, 2.2, h);
+      }
+      c.fillStyle = '#efe6cf';
+      c.fillRect(w / 2 - 3, 0, 6, h);
+      grime(c, w, h, 219, 18, 'rgba(40,25,10,', 0.35);
+      scratches(c, w, h, 220, 20, 'rgba(255,230,200,0.25)');
+    },
+  },
+  {
+    key: 'rivva', w: 256, h: 64, draw(c, w, h) {
+      bg(c, w, h, '#7a3b1e');
+      text(c, 'Rivva', w / 2, h * 0.55, `italic bold 58px ${SCRIPT}`, '#e9edf1', { stroke: '#9aa3ad', sw: 2, maxW: w - 30 });
+    },
+  },
+  {
+    key: 'telefono', w: 512, h: 128, draw(c, w, h) {
+      bg(c, w, h, '#1d3f8f');
+      c.fillStyle = '#ffffff';
+      rr(c, 18, 22, 84, 84, 18);
+      c.fill();
+      // cornetta
+      c.fillStyle = '#1d3f8f';
+      c.save();
+      c.translate(60, 64);
+      c.rotate(-0.6);
+      rr(c, -30, -8, 60, 16, 8);
+      c.fill();
+      c.beginPath();
+      c.ellipse(-26, 6, 11, 14, 0, 0, Math.PI * 2);
+      c.ellipse(26, 6, 11, 14, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+      text(c, 'TELEFONO', 300, 56, `900 64px ${BLACK}`, '#ffffff', { maxW: 360 });
+      text(c, 'Telecomo · solo monete da 200 lire', 300, 104, `bold 20px ${SANS}`, '#ffd21a', { maxW: 360 });
+      grime(c, w, h, 221, 14, 'rgba(20,20,20,', 0.4);
+    },
+  },
+  {
+    key: 'crepe', w: 256, h: 384, draw(c, w, h) {
+      // vetro sfondato: colore del vetro con la ragnatela di crepe e un buco scuro
+      bg(c, w, h, '#8fb3c4');
+      const r = rnd(222);
+      const px = w * 0.55, py = h * 0.4;
+      c.fillStyle = '#3d525c';
+      c.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12) * Math.PI * 2, q = 26 + r() * 30;
+        c.lineTo(px + Math.cos(a) * q, py + Math.sin(a) * q);
+      }
+      c.fill();
+      c.strokeStyle = 'rgba(245,250,255,0.9)';
+      c.lineCap = 'round';
+      for (let i = 0; i < 16; i++) {
+        let a = r() * Math.PI * 2, x = px, y = py;
+        c.lineWidth = 1.5 + r() * 2;
+        c.beginPath();
+        c.moveTo(x, y);
+        for (let k = 0; k < 6; k++) {
+          a += (r() - 0.5) * 0.6;
+          const l = 20 + r() * 40;
+          x += Math.cos(a) * l;
+          y += Math.sin(a) * l;
+          c.lineTo(x, y);
+        }
+        c.stroke();
+      }
+      for (const rad of [60, 110]) {
+        c.beginPath();
+        for (let i = 0; i <= 12; i++) {
+          const a = (i / 12) * Math.PI * 2, q = rad * (0.8 + r() * 0.4);
+          c.lineTo(px + Math.cos(a) * q, py + Math.sin(a) * q);
+        }
+        c.stroke();
+      }
+    },
+  },
+  {
+    key: 'phone_face', w: 128, h: 192, draw(c, w, h) {
+      bg(c, w, h, '#8a9299');
+      c.fillStyle = '#1d3f8f';
+      c.fillRect(0, 0, w, 26);
+      text(c, 'Telecomo', w / 2, 14, `italic 900 16px ${BLACK}`, '#fff');
+      c.fillStyle = '#20302a';
+      rr(c, 18, 36, w - 36, 28, 4);
+      c.fill();
+      text(c, 'GUASTO', w / 2, 51, 'bold 15px Menlo, monospace', '#9ff07a');
+      for (let i = 0; i < 12; i++) {
+        const x = 30 + (i % 3) * 34, y = 82 + Math.floor(i / 3) * 24;
+        c.fillStyle = '#d9dde1';
+        rr(c, x - 12, y - 9, 24, 18, 4);
+        c.fill();
+        text(c, '123456789*0#'[i], x, y + 1, `bold 12px ${SANS}`, '#222');
+      }
+      c.fillStyle = '#222';
+      c.fillRect(w / 2 - 14, h - 14, 28, 4);
+    },
+  },
+  {
+    key: 'lambroghino', w: 512, h: 96, draw(c, w, h) {
+      bg(c, w, h, '#e8762a');
+      // scudetto con la lumaca alla carica
+      c.fillStyle = '#111';
+      c.beginPath();
+      c.moveTo(14, 10);
+      c.lineTo(90, 10);
+      c.lineTo(90, 56);
+      c.quadraticCurveTo(52, 96, 14, 56);
+      c.closePath();
+      c.fill();
+      c.strokeStyle = '#e8b02a';
+      c.lineWidth = 4;
+      c.stroke();
+      c.strokeStyle = '#e8b02a';
+      c.lineWidth = 5;
+      c.beginPath();
+      for (let a = 0; a < 12; a += 0.2) c.lineTo(56 + Math.cos(a) * a * 1.6, 42 + Math.sin(a) * a * 1.6);
+      c.stroke();
+      c.fillStyle = '#e8b02a';
+      c.fillRect(28, 60, 50, 6);
+      text(c, 'LAMBROGHINO', 300, 50, `900 58px ${BLACK}`, '#111', { maxW: 380 });
+    },
+  },
+  {
+    key: 'bus_dest', w: 384, h: 40, draw(c, w, h) {
+      // display a led arancioni
+      bg(c, w, h, '#14110e');
+      text(c, '27  FUORI SERVIZIO · DA SEMPRE', w / 2, h / 2 + 1, 'bold 22px Menlo, monospace', '#ffa21a', { maxW: w - 16 });
+      c.fillStyle = 'rgba(0,0,0,0.35)';
+      for (let x = 0; x < w; x += 3) c.fillRect(x, 0, 1, h);
+    },
+  },
+  {
+    key: 'iveko', w: 128, h: 32, draw(c, w, h) {
+      bg(c, w, h, vgrad(c, h, [[0, '#e6eaee'], [0.5, '#9aa3ad'], [1, '#d8dde2']]));
+      text(c, 'IVEKO', w / 2, h / 2 + 1, `italic 900 24px ${BLACK}`, '#1b3f8f', { skew: -0.15 });
+    },
+  },
+  {
+    key: 'bus_ad', w: 512, h: 128, draw(c, w, h) {
+      bg(c, w, h, vgrad(c, h, [[0, '#ee2229'], [1, '#c8131b']]));
+      swoosh(c, w, h * 0.78, 16, 10);
+      mocaLogo(c, w * 0.3, h * 0.42, 70, '#fff', w * 0.5);
+      text(c, 'GUSTA LA RINASCITA', w * 0.76, h * 0.42, `900 26px ${BLACK}`, '#fff', { maxW: w * 0.42 });
+      grime(c, w, h, 223, 14, 'rgba(60,40,20,', 0.35);
+      scratches(c, w, h, 224, 30);
+    },
+  },
+  {
+    key: 'graffiti', w: 512, h: 160, draw(c, w, h) {
+      // tag colorati sopra la vernice (lo sfondo è il colore del mezzo: bianco moltiplicato)
+      bg(c, w, h, '#e9e6de');
+      const r = rnd(225);
+      c.save();
+      c.lineJoin = 'round';
+      const tag = (s: string, x: number, y: number, size: number, fill: string, stroke: string, rot: number) => {
+        c.save();
+        c.translate(x, y);
+        c.rotate(rot);
+        c.font = `italic 900 ${size}px ${IMPACT}`;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.strokeStyle = '#111';
+        c.lineWidth = size * 0.22;
+        c.strokeText(s, 0, 0);
+        c.strokeStyle = stroke;
+        c.lineWidth = size * 0.1;
+        c.strokeText(s, 0, 0);
+        c.fillStyle = fill;
+        c.fillText(s, 0, 0);
+        c.restore();
+      };
+      tag('TRASH', w * 0.28, h * 0.5, 88, '#ff4fa3', '#ffe14d', -0.08);
+      tag('ME', w * 0.62, h * 0.55, 96, '#3fd0ff', '#ffffff', 0.06);
+      tag('BIDINO 4EVER', w * 0.82, h * 0.2, 26, '#7dff6a', '#111', -0.1);
+      for (let i = 0; i < 6; i++) {
+        c.strokeStyle = ['#ff4fa3', '#3fd0ff', '#ffe14d'][i % 3];
+        c.lineWidth = 3;
+        c.beginPath();
+        const x = r() * w, y = r() * h;
+        c.moveTo(x, y);
+        c.bezierCurveTo(x + 30, y - 20, x + 60, y + 20, x + 90, y);
+        c.stroke();
+      }
+      c.restore();
+      // colature
+      for (let i = 0; i < 12; i++) {
+        c.fillStyle = 'rgba(255,79,163,0.7)';
+        c.fillRect(w * 0.1 + r() * w * 0.4, h * 0.72, 2, 10 + r() * 30);
+      }
+      // bordi sfumati nel colore del mezzo
+      const g = c.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, 'rgba(233,230,222,1)');
+      g.addColorStop(0.06, 'rgba(233,230,222,0)');
+      g.addColorStop(0.94, 'rgba(233,230,222,0)');
+      g.addColorStop(1, 'rgba(233,230,222,1)');
+      c.fillStyle = g;
+      c.fillRect(-8, -8, w + 16, h + 16);
+    },
+  },
+  {
+    key: 'trenitaglia', w: 512, h: 64, draw(c, w, h) {
+      bg(c, w, h, '#f2f2ee');
+      c.fillStyle = '#1a8f3c';
+      c.beginPath();
+      c.moveTo(10, h - 10);
+      c.lineTo(40, 10);
+      c.lineTo(70, 10);
+      c.lineTo(40, h - 10);
+      c.fill();
+      c.fillStyle = '#d8202a';
+      c.beginPath();
+      c.moveTo(48, h - 10);
+      c.lineTo(78, 10);
+      c.lineTo(98, 10);
+      c.lineTo(68, h - 10);
+      c.fill();
+      text(c, 'Trenitaglia', 300, h / 2 + 2, `italic 900 46px ${ROUND}`, '#1d3f6f', { maxW: 380 });
+    },
+  },
+  {
+    key: 'kaputtpillar', w: 512, h: 96, draw(c, w, h) {
+      bg(c, w, h, '#f2b705');
+      text(c, 'KAPUTTPILLAR', w / 2, h / 2 + 3, `900 70px ${BLACK}`, '#111', { maxW: w - 40 });
+      grime(c, w, h, 226, 12, 'rgba(70,50,20,', 0.35);
+    },
+  },
+  {
+    key: 'vendesi', w: 128, h: 96, draw(c, w, h) {
+      bg(c, w, h, '#c79a62');
+      text(c, 'VENDESI', w / 2, 30, `900 26px ${BLACK}`, '#b01818', { maxW: w - 14 });
+      text(c, 'trattabile', w / 2, 58, `italic bold 22px ${SCRIPT}`, '#222');
+      text(c, 'chiedere a Bidino', w / 2, 80, `bold 11px ${SANS}`, '#222');
+    },
+  },
 ];
 
-// ---------- layout: skyline a colonne di 16 px, dalle etichette più alte; angoli di sinistra liberi e bianchi ----------
+// ---------- layout: MaxRects; prova più ordini e criteri e tiene il primo che ci sta. Colonna di sinistra libera e bianca ----------
 const rects = new Map<string, { x: number; y: number; w: number; h: number }>();
 (() => {
-  const G = 16, cols = S / G;
-  const top = new Array<number>(cols).fill(16);
-  for (let i = 0; i < 2; i++) top[i] = S; // colonna di sinistra riservata al bianco
+  type R = { x: number; y: number; w: number; h: number };
   const sized = SLOTS.map((s) => ({ key: s.key, w: Math.round(s.w * kOf(s.key)), h: Math.round(s.h * kOf(s.key)) }));
-  const order = [...sized].sort((a, b) => (b.w >= 1024 ? 1 : 0) - (a.w >= 1024 ? 1 : 0) || b.h - a.h || b.w - a.w);
-  for (const s of order) {
-    const span = Math.ceil((s.w + PAD) / G);
-    let best = -1, bestY = Infinity;
-    for (let c = 0; c + span <= cols; c++) {
-      let y = 0;
-      for (let k = c; k < c + span; k++) y = Math.max(y, top[k]);
-      if (y < bestY) (bestY = y), (best = c);
+  const inside = (a: R, b: R) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+  type S = (typeof sized)[number];
+  const orders: ((a: S, b: S) => number)[] = [
+    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
+    (a, b) => b.w * b.h - a.w * a.h,
+    (a, b) => b.h - a.h || b.w - a.w,
+    (a, b) => b.w - a.w || b.h - a.h,
+  ];
+  // criteri: lato corto residuo, area residua, in basso a sinistra
+  const scores: ((f: R, w: number, h: number) => [number, number])[] = [
+    (f, w, h) => [Math.min(f.w - w, f.h - h), Math.max(f.w - w, f.h - h)],
+    (f, w, h) => [f.w * f.h - w * h, Math.min(f.w - w, f.h - h)],
+    (f) => [f.y, f.x],
+  ];
+  const pack = (order: (a: S, b: S) => number, score: (f: R, w: number, h: number) => [number, number]) => {
+    // spazio libero: tutto tranne la colonna di sinistra (32 px, il bianco) e un bordo di 8 px
+    let free: R[] = [{ x: 32, y: 8, w: S - 40, h: S - 16 }];
+    const out = new Map<string, R>();
+    for (const s of [...sized].sort(order)) {
+      const w = s.w + PAD, h = s.h + PAD;
+      let best: R | null = null, b0 = Infinity, b1 = Infinity;
+      for (const f of free) {
+        if (f.w < w || f.h < h) continue;
+        const [s0, s1] = score(f, w, h);
+        if (s0 < b0 || (s0 === b0 && s1 < b1)) (b0 = s0), (b1 = s1), (best = { x: f.x, y: f.y, w, h });
+      }
+      if (!best) return null;
+      out.set(s.key, { x: best.x + PAD / 2, y: best.y + PAD / 2, w: s.w, h: s.h });
+      const u = best;
+      const next: R[] = [];
+      for (const f of free) {
+        if (u.x >= f.x + f.w || u.x + u.w <= f.x || u.y >= f.y + f.h || u.y + u.h <= f.y) {
+          next.push(f);
+          continue;
+        }
+        if (u.x > f.x) next.push({ x: f.x, y: f.y, w: u.x - f.x, h: f.h });
+        if (u.x + u.w < f.x + f.w) next.push({ x: u.x + u.w, y: f.y, w: f.x + f.w - u.x - u.w, h: f.h });
+        if (u.y > f.y) next.push({ x: f.x, y: f.y, w: f.w, h: u.y - f.y });
+        if (u.y + u.h < f.y + f.h) next.push({ x: f.x, y: u.y + u.h, w: f.w, h: f.y + f.h - u.y - u.h });
+      }
+      free = next.filter((a, i) => !next.some((b, j) => j !== i && inside(a, b) && (!inside(b, a) || j < i)));
     }
-    if (best < 0 || bestY + s.h > S - 16) throw new Error(`brands: atlas overflow at "${s.key}"`);
-    rects.set(s.key, { x: best * G + PAD / 2, y: bestY, w: s.w, h: s.h });
-    for (let k = best; k < best + span; k++) top[k] = bestY + s.h + PAD;
-  }
+    return out;
+  };
+  for (const sc of scores)
+    for (const o of orders) {
+      const r = pack(o, sc);
+      if (r) {
+        for (const [k, v] of r) rects.set(k, v);
+        return;
+      }
+    }
+  throw new Error('brands: atlas overflow');
 })();
 
 /** Rettangolo uv dell'etichetta (mezzo texel di margine). v cresce verso l'alto: riga 0 del canvas = v 1. */

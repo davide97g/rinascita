@@ -1,9 +1,12 @@
 // Anteprima di Bidino, attrezzi e robot. Build:
 //   bun build tools/preview-gear.ts --outfile tools/out/preview-gear.js --target browser
-// Query: ?bidino&tool=dysan · ?robot=camion · ?all · &suck · &t=2 (tempo fermo) · &speed=3 · &cam=az,el,dist · &power=1
+// Query: ?bidino&tool=dysan · ?char=cingo&tool=kercher · ?robot=camion · ?all · &suck · &t=2 (tempo fermo) · &speed=3
+//        &cam=az,el,dist · &power=1 · &pile (o &pile=0.5: il mucchio di rifiuti come in gioco, pieno o a metà)
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { makeBidino } from '../src/models/bidino';
+import { makeCingo } from '../src/models/cingo';
+import { trashGeometry, trashMaterial } from '../src/models/trash';
 import { makeTool, triCount } from '../src/models/tools';
 import { makeRobot } from '../src/models/robots';
 import { TOOLS, BOTS } from '../src/data';
@@ -45,9 +48,27 @@ const root = new THREE.Group();
 scene.add(root);
 const lines: string[] = [];
 
-function bidinoWith(toolId: string | null) {
+type Char = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; anim(t: number, dt: number, s: { speed: number; sucking: boolean; riding: boolean }): void };
+const CHARS: Record<string, () => Char> = { bidino: makeBidino, cingo: makeCingo };
+/** Il mucchio come lo costruisce main.ts (nello spazio del corpo di Bidino, scala 0,5). */
+function pileOn(c: Char, fill: number) {
+  const pile = new THREE.Group();
+  const kinds = ['lattina', 'sacco', 'pacco', 'bottiglia', 'patatine', 'pizza', 'lattina2', 'bicchiere', 'sacco', 'prongles', 'pacco', 'scarpa', 'bottiglia2', 'nutolla'];
+  kinds.forEach((id, i) => {
+    if (i >= Math.round(kinds.length * fill)) return;
+    const m = new THREE.Mesh(trashGeometry(id), trashMaterial);
+    const a = i * 2.4, r = 0.1 + (i % 4) * 0.07;
+    m.position.set(Math.cos(a) * r, 0.84 + Math.floor(i / 4) * 0.12, Math.sin(a) * r - 0.05);
+    m.rotation.set(i * 1.7, i * 2.9, i * 0.6);
+    m.scale.setScalar((id === 'sacco' || id === 'pacco' ? 0.55 : 1.2) / 0.5);
+    pile.add(m);
+  });
+  (c.pile || c.body).add(pile);
+}
+function bidinoWith(toolId: string | null, charId = 'bidino') {
   const g = new THREE.Group();
-  const b = makeBidino();
+  const b = (CHARS[charId] || makeBidino)();
+  if (q.has('pile')) pileOn(b, Number(q.get('pile') || 1));
   const tool = toolId ? makeTool(toolId) : null;
   if (tool && tool.mount === 'ride') {
     g.add(tool.group);
@@ -62,7 +83,7 @@ function bidinoWith(toolId: string | null) {
     tool?.anim(t, dt, { speed, sucking, power });
   });
   const nb = triCount(b.group) - (tool && !riding ? triCount(tool.group) : 0);
-  lines.push(`bidino${toolId ? '+' + toolId : ''}: bidino ${riding ? triCount(b.group) : nb} tris${tool ? `, ${toolId} ${riding ? triCount(tool.group) - triCount(b.group) : triCount(tool.group)} tris (${tool.mount})` : ''}`);
+  lines.push(`${charId}${toolId ? '+' + toolId : ''}: ${charId} ${riding ? triCount(b.group) : nb} tris${tool ? `, ${toolId} ${riding ? triCount(tool.group) - triCount(b.group) : triCount(tool.group)} tris (${tool.mount})` : ''}`);
   return g;
 }
 function robot(id: string) {
@@ -106,8 +127,15 @@ if (q.has('all')) {
   const g = robot(q.get('robot')!);
   marker(g);
   root.add(g);
+} else if (q.has('chars')) {
+  // tutti i personaggi in fila, stesso attrezzo: per confrontare scala e mano
+  Object.keys(CHARS).forEach((id, i) => {
+    const g = bidinoWith(q.get('tool'), id);
+    g.position.x = i * 1.2;
+    root.add(g);
+  });
 } else {
-  const g = bidinoWith(q.get('tool'));
+  const g = bidinoWith(q.get('tool'), q.get('char') ?? 'bidino');
   marker(g);
   root.add(g);
 }

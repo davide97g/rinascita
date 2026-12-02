@@ -1,9 +1,10 @@
 # Trash-Me
 
-Gioco di pulizia 3D in terza persona (ex "Rinascita"). Bidino, un robot a secchio, aspira un mondo gigante sommerso
+Gioco di pulizia 3D in terza persona (ex "Rinascita"). Bidino, un robot a secchio (o Cingo, compattatore cingolato
+comprabile a 50 t nello shop, scheda Personaggi), aspira un mondo gigante sommerso
 dai rifiuti: ~360 mila oggetti, 7.770 tonnellate su 1,5 km di lato, sei zone ad anelli che si aprono pulendo il 50%
-della precedente. I rifiuti volano nel bocchettone; gli ingombranti sono finti marchi (Moca Mola, Frigo Smog,
-Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespugli e alberi.
+della precedente. I rifiuti volano nel bocchettone; gli ingombranti (46 tipi) sono finti marchi (Moca Mola, Frigo Smog,
+Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iveko…). Dove pulisci rinasce il prato, poi fiori, cespugli e alberi.
 
 - Pulizia a peso e a percentuale: contatore del mondo, barra della zona, crediti = kg riciclati.
 - Cestino: quello che aspiri va nel cestino di Bidino (capienza per attrezzo + potenziamento "Cestino più grande").
@@ -50,7 +51,8 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
 - `src/game.ts` stato, acquisti, robot per zona, lavoro "astratto" e a gioco chiuso
 - `src/sync.ts` salvataggio sul server dei videogiochi (`/api/save/trash-me`, id segreto `vg-player`)
 - `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk (culling + LOD), `src/nature.ts` la rinascita
-- `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `tools.ts`, `robots.ts`
+- `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `cingo.ts`, `tools.ts`, `robots.ts`, `trees.ts`
+  (11 alberi: querce, platano, abeti, betulle, cipressi, pioppo, salice), `optimize.ts`
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto

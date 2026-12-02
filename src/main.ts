@@ -15,6 +15,7 @@ import { createTrashView, itemMatrix } from './trashView';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
+import { makeCingo } from './models/cingo';
 import { makeTool } from './models/tools';
 import { makeRobot } from './models/robots';
 import { optimizeModel } from './models/optimize';
@@ -190,10 +191,29 @@ function exercise(anim: (t: number, dt: number, st: any) => void, extra: Record<
           }
   };
 }
-const bidino = makeBidino();
-optimizeModel(bidino.group, exercise(bidino.anim, [{ riding: false }, { riding: true }]), [bidino.hand, bidino.body]);
-bidino.anim(0, 0.016, { speed: 0, sucking: false, riding: false });
+// personaggio giocabile: Bidino o quelli comprati (stessa forma: mano per l'attrezzo, corpo, punto del mucchio)
+type CharModel = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; anim(t: number, dt: number, st: { speed: number; sucking: boolean; riding: boolean }): void };
+const MAKERS: Record<string, () => CharModel> = { bidino: makeBidino, cingo: makeCingo };
+function buildChar(id: string): CharModel {
+  const m = (MAKERS[id] || makeBidino)();
+  optimizeModel(m.group, exercise(m.anim, [{ riding: false }, { riding: true }]), [m.hand, m.body, m.pile]);
+  m.anim(0, 0.016, { speed: 0, sucking: false, riding: false });
+  return m;
+}
+let charId = 'bidino';
+let bidino = buildChar(charId);
 scene.add(bidino.group);
+/** Cambia personaggio: nuovo modello, l'attrezzo passa nella sua mano, il mucchio sul suo cassone. */
+function setChar(id: string) {
+  if (id === charId) return;
+  charId = id;
+  bidino.group.removeFromParent();
+  bidino = buildChar(id);
+  scene.add(bidino.group);
+  (bidino.pile || bidino.body).add(pile);
+  toolId = '';
+  equip();
+}
 let toolModel: ReturnType<typeof makeTool> | null = null;
 let toolId = '';
 function equip() {
@@ -907,7 +927,7 @@ const pile = new THREE.Group();
     m.scale.setScalar(0);
     pile.add(m);
   });
-  bidino.body.add(pile);
+  (bidino.pile || bidino.body).add(pile);
 }
 function updatePile(dt: number) {
   const k = Math.min(1, s.bin / G.gear(s).bin);
@@ -1496,9 +1516,9 @@ function affordable() {
 }
 
 // ---------- shop ----------
-type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'album' | 'trofei' | 'mappa';
+type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'personaggi' | 'album' | 'trofei' | 'mappa';
 let tab: Tab = 'attrezzi';
-const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
+const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
 function toggleShop() {
   if ($('shop').hidden) openShop();
   else closeShop();
@@ -1672,6 +1692,26 @@ function renderShop(force: boolean) {
       (d.querySelector('span') as HTMLElement).textContent = t.desc;
       pane.appendChild(d);
     }
+  } else if (tab === 'personaggi') {
+    note('Chi guida l’aspirapolvere. Stessi attrezzi, stessa forza: cambia solo chi lo fa (e con che stile).');
+    for (const c of G.CHARS) {
+      const own = s.chars.includes(c.id), cur = s.char === c.id;
+      row({
+        pic: thumb('char', c.id), title: c.name, desc: c.desc, btn: cur ? 'In campo' : own ? 'Usa' : fmtKg(c.cost), small: !own ? 'compra' : undefined,
+        cost: own ? undefined : c.cost, dis: cur, eq: cur, cls: cur ? 'cur' : '',
+        on: () => {
+          if (!G.pickChar(s, c.id)) return sfx.cantAfford();
+          setChar(c.id);
+          if (!own) {
+            banner(c.name.toUpperCase(), 'nuovo personaggio');
+            fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 220, 1.1);
+            sfx.upgrade();
+          } else sfx.tab();
+          hop = 1;
+          save();
+        },
+      });
+    }
   } else if (tab === 'bonus') {
     for (const p of PERKS) {
       const own = G.hasPerk(s, p.id), open = G.zonesOpen(field) > p.needZone;
@@ -1765,7 +1805,7 @@ function drawMap() {
 // ---------- miniature dei modelli per lo shop ----------
 const thumbs = new Map<string, string>();
 let thumbR: THREE.WebGLRenderer | null = null;
-function thumb(kind: 'tool' | 'robot' | 'trash', id: string): string {
+function thumb(kind: 'tool' | 'robot' | 'trash' | 'char', id: string): string {
   const key = kind + id;
   const got = thumbs.get(key);
   if (got) return got;
@@ -1781,7 +1821,7 @@ function thumb(kind: 'tool' | 'robot' | 'trash', id: string): string {
     const dl = new THREE.DirectionalLight(0xffffff, 2.5);
     dl.position.set(2, 3, 4);
     sc.add(dl);
-    const obj = kind === 'tool' ? makeTool(id).group : kind === 'robot' ? makeRobot(id).group : new THREE.Mesh(trashGeometry(id), trashMaterial);
+    const obj = kind === 'tool' ? makeTool(id).group : kind === 'robot' ? makeRobot(id).group : kind === 'char' ? (MAKERS[id] || makeBidino)().group : new THREE.Mesh(trashGeometry(id), trashMaterial);
     sc.add(obj);
     obj.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
@@ -2078,6 +2118,13 @@ async function boot() {
   levelHud();
   terrain.refreshAll();
   field.dirty.clear();
+  const qc = q.get('char');
+  if (qc && MAKERS[qc]) {
+    if (!s.chars.includes(qc)) s.chars.push(qc);
+    s.char = qc;
+  }
+  if (!MAKERS[s.char]) s.char = 'bidino';
+  setChar(s.char);
   equip();
   syncFence();
   cam.target.set(P.x, groundY(P.x, P.z) + 1, P.z);

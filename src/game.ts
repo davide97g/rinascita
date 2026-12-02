@@ -16,6 +16,8 @@ export type State = {
   tracks: Record<Track['id'], number>;
   bots: Record<string, number[]>; // robot comprati per zona
   perks: string[];
+  char: string; // personaggio in uso
+  chars: string[]; // personaggi comprati
   zoneSel: number; // zona dove vanno i robot nuovi
   pos: [number, number, number]; // x, z, direzione di Bidino
   seen: string[]; // tipi di rifiuto già aspirati (collezione)
@@ -30,7 +32,7 @@ const KEY = 'trashme-save-v2';
 export function fresh(): State {
   const now = Date.now();
   return {
-    v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], zoneSel: 0,
+    v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], char: 'bidino', chars: ['bidino'], zoneSel: 0,
     pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
   };
 }
@@ -98,6 +100,24 @@ export function buyTool(s: State, t: Tool) {
   s.tracks = { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }; // attrezzo nuovo, potenziamenti da rifare (costano in scala)
   return true;
 }
+// ---------- personaggi ----------
+export type Char = { id: string; name: string; desc: string; cost: number };
+export const CHARS: Char[] = [
+  { id: 'bidino', name: 'Bidino', desc: 'Il robottino-secchio. Una ruota a palla, un occhio solo, tanta buona volontà.', cost: 0 },
+  { id: 'cingo', name: 'Cingo', desc: 'Compattatore cingolato: va dappertutto, schiaccia tutto, non si lamenta mai.', cost: 50000 },
+];
+/** Compra (se serve) e mette in campo un personaggio. */
+export function pickChar(s: State, id: string) {
+  const c = CHARS.find((x) => x.id === id)!;
+  if (!s.chars.includes(id)) {
+    if (s.kg < c.cost) return false;
+    s.kg -= c.cost;
+    s.chars.push(id);
+  }
+  s.char = id;
+  return true;
+}
+
 export function buyPerk(s: State, id: string) {
   const p = PERKS.find((x) => x.id === id)!;
   if (hasPerk(s, id) || s.kg < p.cost) return false;

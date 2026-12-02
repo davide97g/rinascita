@@ -108,6 +108,7 @@ export function part(geo: THREE.BufferGeometry, color: number, t: Xf = {}, uv: U
   const o = xf(new THREE.Object3D(), t);
   o.updateMatrix();
   g.applyMatrix4(o.matrix);
+  if (o.matrix.determinant() < 0) flipWinding(g);
   const n = g.attributes.position.count;
   const c = new THREE.Color(color); // convertito in lineare dal ColorManagement
   const col = new Float32Array(n * 3);
@@ -124,6 +125,28 @@ export function part(geo: THREE.BufferGeometry, color: number, t: Xf = {}, uv: U
   for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color' && k !== 'uv') g.deleteAttribute(k);
   if (!g.attributes.normal) g.computeVertexNormals();
   return g;
+}
+/** Rigira i triangoli di una geometria non indicizzata (dopo una scala negativa, se no si vede l'interno). */
+export function flipWinding(g: THREE.BufferGeometry) {
+  if (g.index) {
+    const ix = g.index;
+    for (let i = 0; i + 2 < ix.count; i += 3) {
+      const t = ix.getX(i + 1);
+      ix.setX(i + 1, ix.getX(i + 2));
+      ix.setX(i + 2, t);
+    }
+    return;
+  }
+  const n = g.attributes.position.count;
+  for (let i = 0; i + 2 < n; i += 3)
+    for (const k of Object.keys(g.attributes)) {
+      const a = g.attributes[k] as THREE.BufferAttribute;
+      for (let c = 0; c < a.itemSize; c++) {
+        const t = a.getComponent(i + 1, c);
+        a.setComponent(i + 1, c, a.getComponent(i + 2, c));
+        a.setComponent(i + 2, c, t);
+      }
+    }
 }
 /** Fonde le parti in una sola geometria pronta per InstancedMesh. */
 export function bake(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {

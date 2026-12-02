@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CELL, HALF, N, hash, type Field } from './field';
 import { groundY } from './terrain';
 import { PI, bake, cone, cyl, part, sphere } from './models/kit';
+import { treeVariants } from './models/trees';
 
 // ---------- geometrie ----------
 function tuft() {
@@ -34,31 +35,8 @@ function bush() {
   for (let i = 0; i < 5; i++) parts.push(part(sphere(0.045, 5, 4), 0xe2433a, { p: [Math.cos(i * 2.1) * 0.42, 0.45 + (i % 2) * 0.2, Math.sin(i * 2.1) * 0.42] }));
   return bake(parts);
 }
-function roundTree() {
-  const parts = [
-    part(cyl(0.16, 0.26, 2.4, 9), 0x7a5232, { p: [0, 1.2, 0] }),
-    part(cyl(0.07, 0.1, 0.9, 6), 0x7a5232, { p: [0.35, 2.0, 0], r: [0, 0, -0.8] }),
-  ];
-  const cs = [0x4f9e34, 0x5fb43c, 0x3f8a2c];
-  const blobs: [number, number, number, number][] = [[0, 3.1, 0, 1.25], [0.8, 2.7, 0.3, 0.85], [-0.7, 2.8, -0.2, 0.9], [0.1, 2.6, -0.8, 0.8], [-0.1, 2.7, 0.8, 0.8], [0.2, 3.8, 0.1, 0.8]];
-  blobs.forEach(([x, y, z, r], i) => parts.push(part(sphere(r, 12, 9), cs[i % 3], { p: [x, y, z] })));
-  return bake(parts);
-}
-function pine() {
-  const parts = [part(cyl(0.14, 0.22, 1.2, 8), 0x6a4428, { p: [0, 0.6, 0] })];
-  const cs = [0x2f7a3a, 0x3a8c44, 0x2a6e34];
-  for (let i = 0; i < 4; i++) parts.push(part(cone(1.4 - i * 0.28, 1.5, 12), cs[i % 3], { p: [0, 1.4 + i * 0.75, 0] }));
-  return bake(parts);
-}
-function birch() {
-  const parts = [part(cyl(0.1, 0.14, 3.2, 8), 0xeee8dc, { p: [0, 1.6, 0] })];
-  for (let i = 0; i < 5; i++) parts.push(part(cyl(0.105, 0.105, 0.06, 8), 0x2c2a28, { p: [0, 0.4 + i * 0.55, 0], r: [0.1 * (i % 2), 0, 0.08] }));
-  const cs = [0x8cc84a, 0x9fd455, 0x7bb83e];
-  [[0, 3.6, 0, 0.9], [0.5, 3.1, 0.2, 0.7], [-0.45, 3.2, -0.1, 0.7], [0, 4.2, 0, 0.6]].forEach(([x, y, z, r], i) => parts.push(part(sphere(r, 10, 8), cs[i % 3], { p: [x, y, z], s: [1, 1.15, 1] })));
-  return bake(parts);
-}
-
-type Kind = { geo: THREE.BufferGeometry; cap: number; sway: number };
+type Kind = { geo: THREE.BufferGeometry; cap: number; sway: number; tree?: boolean };
+const TREE0 = 5; // indice del primo albero in KINDS
 
 export function createNature(field: Field, low: boolean) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
@@ -76,22 +54,68 @@ export function createNature(field: Field, low: boolean) {
 #endif`,
     );
   };
+  // alberi: stesso vento ma la flessione cresce col quadrato dell'altezza (il piede sta fermo, la cima ondeggia)
+  // e le foglie (vertici verdi) frullano un po' per conto loro
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  treeMat.customProgramCacheKey = () => 'nature-tree';
+  treeMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = wind.uTime;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+#ifdef USE_INSTANCING
+{ vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+  float y = max(0.0, position.y);
+  float k = y * y * 0.0035;
+  float ph = uTime * 1.2 + ip.x * 0.3 + ip.z * 0.2;
+  transformed.x += (sin(ph) + 0.3 * sin(ph * 2.7 + 1.0)) * k;
+  transformed.z += cos(uTime * 0.9 + ip.z * 0.3) * k * 0.6;
+#ifdef USE_COLOR
+  float leaf = clamp((color.g - color.r) * 6.0, 0.0, 1.0) * min(1.0, y * 0.5);
+  vec3 q = position * 2.5 + ip;
+  transformed += leaf * 0.035 * vec3(sin(uTime * 5.0 + q.y + q.x), 0.5 * sin(uTime * 4.3 + q.z), cos(uTime * 4.7 + q.z + q.x));
+#endif
+}
+#endif`,
+    );
+  };
+  const TREES = treeVariants();
   const KINDS: Kind[] = [
     { geo: tuft(), cap: low ? 9000 : 18000, sway: 1 },
     { geo: flower(0xffffff), cap: 4000, sway: 1 },
     { geo: flower(0xff7aa8), cap: 4000, sway: 1 },
     { geo: flower(0x9a7aff), cap: 4000, sway: 1 },
     { geo: bush(), cap: 2500, sway: 0.3 },
-    { geo: roundTree(), cap: 3000, sway: 0.2 },
-    { geo: pine(), cap: 3000, sway: 0.2 },
-    { geo: birch(), cap: 3000, sway: 0.2 },
+    ...TREES.map((t) => ({ geo: t.geo, cap: 1500, sway: 0.2, tree: true })),
   ];
+  // scelta dell'albero: a chiazze di qualche cella domina una specie (boschetti), il resto è misto
+  const pickW = (u: number, list: number[]) => {
+    let tot = 0;
+    for (const v of list) tot += TREES[v].weight;
+    u *= tot;
+    for (const v of list) if ((u -= TREES[v].weight) <= 0) return v;
+    return list[list.length - 1];
+  };
+  const ALL = TREES.map((_, i) => i);
+  const SPECIES = new Map<string, number[]>();
+  TREES.forEach((t, i) => SPECIES.set(t.species, [...(SPECIES.get(t.species) ?? []), i]));
+  function pickTree(c: number) {
+    const i = c % N, j = Math.floor(c / N);
+    const reg = Math.floor(j / 6) * 1000 + Math.floor(i / 6);
+    const dom = TREES[pickW(hash(reg, 540), ALL)].species;
+    const v = hash(c, 541) < 0.6 ? pickW(hash(c, 502), SPECIES.get(dom)!) : pickW(hash(c, 502), ALL);
+    return TREE0 + v;
+  }
   const root = new THREE.Group();
   const meshes = KINDS.map((k, i) => {
     const im = new THREE.InstancedMesh(k.geo, mat, k.cap);
     im.count = 0;
     im.frustumCulled = false;
     im.castShadow = i >= 4;
+    if (k.tree) {
+      im.material = treeMat;
+      im.setColorAt(0, new THREE.Color(1, 1, 1)); // crea instanceColor (tinta per istanza, bianco = neutro)
+    }
     im.receiveShadow = true;
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     root.add(im);
@@ -107,7 +131,8 @@ export function createNature(field: Field, low: boolean) {
   const CH = 8; // celle per chunk (32 m)
   const PER = N / CH;
   const RAD = { small: low ? 48 : 70, big: low ? 200 : 320 };
-  type Inst = { k: number; slot: number; x: number; y: number; z: number; yaw: number; s: number; cell: number };
+  type Inst = { k: number; slot: number; x: number; y: number; z: number; yaw: number; s: number; sy: number; cell: number };
+  const _tint = new THREE.Color();
   const chunks = new Map<number, { insts: Inst[]; far: boolean }>();
   const growing = new Set<Inst>();
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
@@ -122,17 +147,24 @@ export function createNature(field: Field, low: boolean) {
   function setInst(o: Inst) {
     const g = grow((now - born[o.cell] - hash(o.slot, o.k) * 0.5) / 1.1);
     _q.setFromAxisAngle(UP, o.yaw);
-    _s.setScalar(o.s * Math.max(0.0001, g));
+    const sc = o.s * Math.max(0.0001, g);
+    _s.set(sc, sc * o.sy, sc);
     _v.set(o.x, o.y, o.z);
     meshes[o.k].setMatrixAt(o.slot, _m.compose(_v, _q, _s));
     dirtyK.add(o.k);
     return g >= 1;
   }
-  function add(insts: Inst[], k: number, x: number, z: number, yaw: number, s: number, cell: number) {
+  function add(insts: Inst[], k: number, x: number, z: number, yaw: number, s: number, cell: number, sy = 1) {
     const f = free[k];
     const slot = f.length ? f.pop()! : high[k] < KINDS[k].cap ? high[k]++ : -1;
     if (slot < 0) return;
-    const o: Inst = { k, slot, x, y: groundY(x, z) - 0.02, z, yaw, s, cell };
+    const o: Inst = { k, slot, x, y: groundY(x, z) - 0.02, z, yaw, s, sy, cell };
+    if (KINDS[k].tree) {
+      // ogni albero un po' diverso: più chiaro/scuro, più giallo o più blu
+      const b = 0.86 + hash(cell, 512) * 0.26, w = (hash(cell, 513) - 0.5) * 0.16;
+      meshes[k].setColorAt(slot, _tint.setRGB(b * (1 + w), b * (1 + w * 0.4), b * (1 - w)));
+      meshes[k].instanceColor!.needsUpdate = true;
+    }
     insts.push(o);
     if (!setInst(o)) growing.add(o);
   }
@@ -147,7 +179,7 @@ export function createNature(field: Field, low: boolean) {
         const dHome = Math.hypot(x0 + 2, z0 + 2);
         // alberi e cespugli (anche lontano)
         const ht = hash(c, 501);
-        if (dHome > 12 && ht < 0.035) add(insts, 5 + (hash(c, 502) * 3) | 0, x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.8 + hash(c, 506) * 0.6, c);
+        if (dHome > 12 && ht < 0.035) add(insts, pickTree(c), x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.75 + hash(c, 506) * 0.5, c, 0.88 + hash(c, 511) * 0.27);
         else if (ht < 0.09) add(insts, 4, x0 + hash(c, 507) * 4, z0 + hash(c, 508) * 4, hash(c, 509) * 6.28, 0.7 + hash(c, 510) * 0.6, c);
         if (far) continue;
         const nt = low ? 3 : 6;
