@@ -32,6 +32,9 @@ import { createBeforeAfter } from './beforeAfter';
 import { createShare } from './share';
 import { createTutorial } from './tutorial';
 import { camAim, createSurprises } from './events'; // eventi a sorpresa e boss di zona
+import { PRESTIGE_AT, activeWorld, applyWorld, collide, travelState, worldName } from './worlds';
+import { applySky, createScenery } from './scenery';
+import { arrivalFade, renderWorlds, travelFade } from './worldsUi';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -129,9 +132,14 @@ addEventListener('resize', resize);
 resize();
 
 // ---------- mondo ----------
+// mondo attivo (prestigio, src/worlds.ts): va scelto prima di generare il campo. ?world=N per i test
+applyWorld(q.has('world') ? Number(q.get('world')) : q.has('reset') ? 0 : (G.loadLocal()?.world ?? 0));
+applySky(SKY_TOP, SKY_HOR, scene.fog as THREE.Fog, hemi);
+const arrived = arrivalFade(); // dopo un viaggio: il nome del mondo nuovo che sfuma
 const field = new Field();
 const terrain = createTerrain(field);
 scene.add(terrain.group);
+scene.add(createScenery()); // lampioni, casolari, palazzi, pini… del tema (src/scenery.ts)
 const view = createTrashView(field, low);
 scene.add(view.root);
 const nature = createNature(field, low);
@@ -1173,6 +1181,7 @@ function updatePlayer(dt: number) {
       nz = it.z + (dz / d) * r;
     }
   });
+  [nx, nz] = collide(nx, nz, 0.7); // case, muri, palazzi dello scenario (worlds.ts)
   P.x = nx;
   P.z = nz;
   P.speed = Math.hypot(P.vx, P.vz);
@@ -1808,6 +1817,7 @@ function renderShop(force: boolean) {
     });
     ba.mapRow(pane); // prima/dopo delle zone che li hanno
     note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
+    renderWorlds(pane, { world: s.world, pct: field.cleanedKg() / field.total0, onTravel: () => void travel() }); // prestigio
     if (s.total >= 50) {
       note(`Nel mondo vero, finora: ${comparisons(s.total / 1000).slice(0, 2).map((c) => c.charAt(0).toLowerCase() + c.slice(1)).join(', o ')}.`);
       for (const c of cmpList().slice().reverse()) {
@@ -1826,7 +1836,7 @@ function renderShop(force: boolean) {
     reset.onclick = () => {
       if (reset.dataset.sure) {
         G.wipeLocal();
-        ba.shots.clear(); // le foto prima/dopo della partita vecchia (in archivio le sovrascrive la nuova)
+        void ba.wipe(); // le foto prima/dopo della partita vecchia
         s = G.fresh();
         field.removed.fill(0);
         field.recount();
@@ -1940,7 +1950,9 @@ const tut = createTutorial({
 
 // ---------- salvataggio ----------
 let saving = false;
+let traveling = false; // in viaggio verso un altro mondo: il campo in memoria è quello vecchio, non si salva più
 async function save(remote = false, keepalive = false) {
+  if (traveling) return;
   G.snapshot(s, field);
   G.saveLocal(s);
   if (remote && !saving) {
@@ -1996,9 +2008,33 @@ async function catchUp(seconds: number, fromServer: boolean) {
   save(true);
 }
 
+// ---------- prestigio: nuovo mondo (src/worlds.ts, src/worldsUi.ts) ----------
+let worldOffered = false; // una volta per sessione (poi resta il bottone nella Mappa)
+function checkWorld() {
+  if (worldOffered || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
+  worldOffered = true;
+  modal({ eyebrow: 'Mondo pulito!', title: 'Nuovo mondo', big: worldName(s.world + 1), text: 'Hai pulito questo mondo. Nello shop, scheda Mappa, puoi partire per un mondo nuovo: si riparte da zero, ma crediti e robot valgono di più per sempre.', ok: 'Vedi i mondi', then: () => ((tab = 'mappa'), openShop()) });
+}
+async function travel() {
+  if (traveling) return;
+  traveling = true;
+  started = false;
+  const next = travelState(s, G.fresh());
+  next.saved = Date.now();
+  next.fun.milestones = {}; // le zone nuove festeggiano di nuovo i loro 10%
+  await travelFade(next.world);
+  await ba.wipe(); // foto prima/dopo: quelle del mondo vecchio non valgono più
+  G.saveLocal(next);
+  await push(JSON.stringify(next), 0);
+  const u = new URL(location.href);
+  for (const k of ['reset', 'world', 'clean', 'at', 'give', 'tool', 'bots', 'away']) u.searchParams.delete(k);
+  location.replace(u.toString());
+}
+
 // ---------- zone ----------
 let knownOpen = 1;
 function checkZones() {
+  checkWorld();
   const open = G.zonesOpen(field);
   while (knownOpen < open) {
     const z = ZONES[knownOpen];
@@ -2268,6 +2304,14 @@ async function boot() {
   }
   G.migrate(s);
   if (q.has('notut')) s.tut = G.TUT_DONE; // test: senza tutorial
+  // mondo: ?world=N lo forza (test); se il salvataggio scelto è di un altro mondo si ricarica in quello
+  if (q.has('world')) {
+    if (s.world !== activeWorld()) Object.assign(s, { world: activeWorld(), field: '' });
+  } else if ((s.world || 0) !== activeWorld()) {
+    G.saveLocal(s);
+    location.reload();
+    return;
+  }
   if (q.has('give')) s.kg += Number(q.get('give')) || 1e6;
   if (q.get('tool')) {
     const t = TOOLS.find((x) => x.id === q.get('tool'));
@@ -2334,6 +2378,7 @@ async function boot() {
     if (s.total === 0 && !tut.active()) toast('Tieni premuto per aspirare. Quando il cestino è pieno, scaricalo all’isola ecologica accanto al rifugio.');
   };
   play.onclick = go;
+  arrived?.();
   if (q.has('play') || q.has('bot')) go();
   daily.mount();
   if (q.has('daily')) daily.open(true); // ?daily o ?daily=AAAA-MM-GG: dritti nella sfida

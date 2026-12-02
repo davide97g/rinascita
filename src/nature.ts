@@ -5,6 +5,8 @@ import { CELL, HALF, N, hash, type Field } from './field';
 import { groundY } from './terrain';
 import { PI, bake, cone, cyl, part, sphere } from './models/kit';
 import { treeVariants } from './models/trees';
+import { themeTrees } from './scenery';
+import { activeTheme, blockedCell } from './worlds';
 
 // ---------- geometrie ----------
 function tuft() {
@@ -79,7 +81,7 @@ export function createNature(field: Field, low: boolean) {
 #endif`,
     );
   };
-  const TREES = treeVariants();
+  const TREES = themeTrees(treeVariants()); // specie del tema del mondo (worlds.ts)
   const KINDS: Kind[] = [
     { geo: tuft(), cap: low ? 9000 : 18000, sway: 1 },
     { geo: flower(0xffffff), cap: 4000, sway: 1 },
@@ -174,7 +176,7 @@ export function createNature(field: Field, low: boolean) {
     for (let j = cj * CH; j < (cj + 1) * CH; j++)
       for (let i = ci * CH; i < (ci + 1) * CH; i++) {
         const c = j * N + i;
-        if (!wasClean[c]) continue;
+        if (!wasClean[c] || blockedCell(c)) continue; // sotto case e palazzi non rinasce niente
         const x0 = i * CELL - HALF, z0 = j * CELL - HALF;
         const dHome = Math.hypot(x0 + 2, z0 + 2);
         // alberi e cespugli (anche lontano)
@@ -182,7 +184,7 @@ export function createNature(field: Field, low: boolean) {
         if (dHome > 12 && ht < 0.035) add(insts, pickTree(c), x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.75 + hash(c, 506) * 0.5, c, 0.88 + hash(c, 511) * 0.27);
         else if (ht < 0.09) add(insts, 4, x0 + hash(c, 507) * 4, z0 + hash(c, 508) * 4, hash(c, 509) * 6.28, 0.7 + hash(c, 510) * 0.6, c);
         if (far) continue;
-        const nt = low ? 3 : 6;
+        const nt = Math.round((low ? 3 : 6) * activeTheme().tufts); // meno ciuffi nella neve e nel deserto
         for (let t = 0; t < nt; t++) add(insts, 0, x0 + hash(c * 13 + t, 520) * 4, z0 + hash(c * 13 + t, 521) * 4, hash(c * 13 + t, 522) * 6.28, 0.8 + hash(c * 13 + t, 523) * 0.8, c);
         const nf = Math.floor(hash(c, 530) * 3);
         for (let t = 0; t < nf; t++) add(insts, 1 + ((hash(c * 7 + t, 531) * 3) | 0), x0 + hash(c * 7 + t, 532) * 4, z0 + hash(c * 7 + t, 533) * 4, hash(c * 7 + t, 534) * 6.28, 0.8 + hash(c * 7 + t, 535) * 0.5, c);

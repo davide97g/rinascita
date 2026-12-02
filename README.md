@@ -34,6 +34,13 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   rifiuti (Il Materassone, Re dei Sacchi, Frigo-Kong, Il Ciclope di copertoni, Montagna di Moca Mola, La Balena di
   plastica). Si aspira a pezzi con un attrezzo di forza almeno pari, barra della vita in basso, premio grosso e trofeo.
   Ignorarlo non blocca niente; vita e posto restano nel salvataggio (`s.surprise`).
+- Zone con un carattere: discarica a colline di rifiuti grigio-brune, periferia con asfalto, capannoni, muri rotti e
+  lampioni, valle col fiume, pianura a campi arati con casolari, balle di fieno e filari di pioppi, costa con spiaggia,
+  onde e schiuma, ombrelloni e pontili. Lo scenario è fuso in una mesh per riquadro da 192 m, con collisioni.
+- Altri mondi (prestigio): pulito il 95% del mondo, nella scheda Mappa si parte per un mondo nuovo (Campagna → Città →
+  Neve → Deserto → Campagna II…), con un'altra mappa, nomi e colori delle zone, scenario e pesi dei rifiuti. Si riparte
+  con la pinza (crediti, attrezzi, potenziamenti, robot e bonus azzerati); restano personaggi, album, trofei, livelli.
+  Ogni mondo pulito dà +50% di crediti e di velocità dei robot per sempre. I salvataggi vecchi sono il mondo 1.
 - Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
@@ -59,6 +66,7 @@ Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?notut` senza
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
 `?at=x,z`, `?touch` pad del telefono, `?daily` dritti nella Sfida del giorno (`?daily=2026-12-01` un altro giorno,
 `?dailysec=20` partita corta che non va in classifica, `?daily&bot` autopilota), `?api=8799` server dei punteggi su un'altra porta (solo in locale), `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
+`?at=x,z`, `?world=N` (mondo N, 0 = Campagna), `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
 Giorno-notte e foto: `?time=0..1` blocca l'ora (0 alba, 0.33 mezzogiorno, 0.62 ora dorata, 0.68 tramonto,
 0.73 crepuscolo, 0.85 notte, 0.96 prima dell'alba), `?day=60` giorno di 60 s, `?reshoot` rifà le foto "prima".
@@ -83,6 +91,8 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
 - `src/tutorial.ts` il tutorial dell'apertura (scheda, frecce, passi)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
+- `src/worlds.ts` temi dei mondi, forma e superfici delle zone, dove sta lo scenario, collisioni, regole del prestigio;
+  `src/scenery.ts` modelli dello scenario e cielo del tema; `src/worldsUi.ts` vista Mondi e viaggio
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
 - `src/daynight.ts` giorno-notte (~22 min di gioco: tinge cielo, nebbia e luci senza sostituirli; stelle, luna,
   lucciole, lampioni), `src/beforeAfter.ts` foto prima/dopo delle zone (IndexedDB) con la tendina,

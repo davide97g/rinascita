@@ -3,6 +3,7 @@
 import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONES, type Bot, type Tier, type Tool, type Track } from './data';
 import { Field } from './field';
 import { freshFun, type Fun } from './fun';
+import { prestigeMult } from './worlds';
 
 export type State = {
   v: 2;
@@ -27,6 +28,7 @@ export type State = {
   play: number; // secondi giocati
   tut: number; // tutorial dell'apertura: passo corrente (src/tutorial.ts), TUT_DONE = finito o saltato
   surprise: Surprise; // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
+  world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
 };
 /** Eventi a sorpresa e boss di zona: contatori e boss sconfitti, vita e posto dei boss apparsi. */
 export type Surprise = { events: number; kinds: Record<string, number>; bossDone: number[]; bossHp: Record<number, number>; bossAt: Record<number, [number, number]> };
@@ -44,6 +46,7 @@ export function fresh(): State {
     v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: STARTER, tools: [STARTER], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], char: 'bidino', chars: ['bidino'], zoneSel: 0,
     pos: [0, 7.5, 0], /* davanti al rifugio, guardando la polvere */ seen: [], field: '', started: now, saved: now, play: 0, tut: 0,
     surprise: freshSurprise(),
+    world: 0,
   };
 }
 /**
@@ -156,7 +159,7 @@ export function buyPerk(s: State, id: string) {
 // ---------- soldi ----------
 /** Moltiplicatore temporaneo dei crediti: l'evento «Ora di punta» (src/events.ts) lo porta a 2. */
 export const boost = { credits: 1 };
-export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1) * boost.credits;
+export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1) * boost.credits * prestigeMult(s.world); // × bonus dei mondi puliti
 /** Rifiuto arrivato nel cestino di Bidino: conta per la pulizia, i crediti arrivano allo scarico. */
 export function stash(s: State, kg: number) {
   s.total += kg;
@@ -195,7 +198,7 @@ export function buyBot(s: State, b: Bot, zone: number) {
   arr[zone]++;
   return true;
 }
-export const botMult = (s: State) => (hasPerk(s, 'officina') ? 1.5 : 1) * (hasPerk(s, 'officina2') ? 3 : 1);
+export const botMult = (s: State) => (hasPerk(s, 'officina') ? 1.5 : 1) * (hasPerk(s, 'officina2') ? 3 : 1) * prestigeMult(s.world); // × bonus dei mondi
 export const botRate = (s: State, b: Bot) => b.rate * botMult(s);
 
 /** Zona aperta? La 0 sì, le altre quando la precedente è pulita abbastanza. */

@@ -142,6 +142,17 @@ export function createBeforeAfter(o: BeforeAfterOpts) {
     }
   }
   const loaded = load();
+  /** Cancella tutte le foto, anche dall'archivio (mondo nuovo, partita nuova); finisce quando la scrittura è salva. */
+  async function wipe() {
+    shots.clear();
+    try {
+      if (db) {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).clear();
+        await new Promise<void>((res) => ((tx.oncomplete = tx.onerror = tx.onabort = () => res())));
+      } else for (let z = 0; z < ZONES.length; z++) localStorage.removeItem(LS + z);
+    } catch {}
+  }
 
   // ---------- il punto di vista fisso di ogni zona ----------
   /** Camera sopra la zona: dal bordo interno dell'anello guarda verso l'esterno, un po' dall'alto. */
@@ -421,5 +432,5 @@ export function createBeforeAfter(o: BeforeAfterOpts) {
     pane.appendChild(row);
   }
 
-  return { zoneOpened, tick, show, mapRow, snap, pair, viewpoint, shots, close, isOpen: () => !!modal, loaded };
+  return { zoneOpened, tick, show, mapRow, snap, pair, viewpoint, shots, wipe, close, isOpen: () => !!modal, loaded };
 }

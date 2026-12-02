@@ -32,9 +32,21 @@ export function microDensity(d: number) {
   return Math.max(0, 1 - (d - 30) / 42);
 }
 
+/**
+ * Mondo attivo (prestigio = altri mondi, vedi src/worlds.ts che lo imposta con applyWorld prima di new Field()).
+ * salt 0 = il mondo di sempre (salvataggi vecchi validi). shape ritocca l'altezza per zona/tema, kindMul i pesi dei
+ * rifiuti per tema, mask le celle occupate dallo scenario (case, muri, palazzi: lì niente rifiuti).
+ */
+export const world = {
+  salt: 0,
+  shape: null as null | ((x: number, z: number, h: number) => number),
+  kindMul: null as null | Float32Array,
+  mask: null as null | Uint8Array,
+};
+
 // ---------- hash & rumore ----------
 export function hash(a: number, b = 0): number {
-  let h = (Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ 0x9e3779b9) | 0;
+  let h = (Math.imul((a ^ world.salt) | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ 0x9e3779b9) | 0;
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
@@ -77,7 +89,8 @@ export function heightAt(x: number, z: number): number {
   const hills = (fbm(x * 0.004, z * 0.004, 3, 4) - 0.5) * 34;
   const mounds = Math.pow(fbm(x * 0.022, z * 0.022, 5, 3), 2.2) * 9;
   const coast = d > 700 ? -Math.pow((d - 700) / 60, 2) * 4 : 0;
-  return Math.max(0.4, (hills + mounds) * flat + 0.4) + coast;
+  const h = Math.max(0.4, (hills + mounds) * flat + 0.4) + coast;
+  return world.shape ? world.shape(x, z, h) : h;
 }
 /** Quanta roba c'è in un punto: cumuli (alto) e radure (basso). */
 export function pileAt(x: number, z: number) {
@@ -97,11 +110,12 @@ const MICRO = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier === 0);
 const BIG = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier >= 5);
 function pickKind(list: { t: (typeof TRASH)[number]; i: number }[], zone: number, r: number) {
   let tot = 0;
-  for (const k of list) tot += k.t.w[zone];
+  const mul = world.kindMul; // pesi per tema (worlds.ts), 1 nel mondo di sempre
+  for (const k of list) tot += k.t.w[zone] * (mul ? mul[k.i] : 1);
   if (tot <= 0) return -1;
   let x = r * tot;
   for (const k of list) {
-    x -= k.t.w[zone];
+    x -= k.t.w[zone] * (mul ? mul[k.i] : 1);
     if (x <= 0) return k.i;
   }
   return list[list.length - 1].i;
@@ -134,6 +148,7 @@ export class Field {
       if (zone < 0) continue;
       const d = Math.hypot(x, z);
       if (d < 8) continue; // il rifugio
+      if (world.mask?.[c]) continue; // sotto lo scenario (worlds.ts)
       const n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5));
       this.cellCount[c] = Math.min(SLOTS, Math.max(d < 11 ? 0 : 2, n));
     }
@@ -151,6 +166,7 @@ export class Field {
       const zone = cz < 0 ? -1 : this.cellZone[cz];
       if (zone < 3 || hash(l, 4) > 0.22 + zone * 0.06) continue;
       if (STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < STATION_R + 9)) continue;
+      if (world.mask && [-1, 0, 1].some((u) => [-1, 0, 1].some((v) => world.mask![cellOf(x + u * 4, z + v * 4)]))) continue; // scenario
       const k = pickKind(BIG, zone, hash(l, 8));
       if (k < 0) continue;
       this.big[l] = k;
@@ -165,6 +181,7 @@ export class Field {
       const c = (MB0 + Math.floor(m / MB)) * N + MB0 + (m % MB);
       const zone = this.cellZone[c];
       if (zone < 0 || zone > 1) continue;
+      if (world.mask?.[c]) continue; // sotto lo scenario (worlds.ts)
       const x = cellX(c) + CELL / 2, z = cellZ(c) + CELL / 2;
       if (STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < STATION_R + 2)) continue;
       const n = Math.round(MSLOTS * microDensity(Math.hypot(x, z)) * (0.45 + hash(c, 78) * 0.5));
