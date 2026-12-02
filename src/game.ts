@@ -4,6 +4,7 @@ import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONE
 import { Field } from './field';
 import { freshFun, type Fun } from './fun';
 import { prestigeMult } from './worlds';
+import { freshStyle, type Style } from './cosmetics';
 
 export type State = {
   v: 2;
@@ -29,6 +30,7 @@ export type State = {
   tut: number; // tutorial dell'apertura: passo corrente (src/tutorial.ts), TUT_DONE = finito o saltato
   surprise: Surprise; // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
   world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
+  style: Style; // cappello, vernice, scia (src/cosmetics.ts); i salvataggi vecchi prendono il default
 };
 /** Eventi a sorpresa e boss di zona: contatori e boss sconfitti, vita e posto dei boss apparsi. */
 export type Surprise = { events: number; kinds: Record<string, number>; bossDone: number[]; bossHp: Record<number, number>; bossAt: Record<number, [number, number]> };
@@ -47,6 +49,7 @@ export function fresh(): State {
     pos: [0, 7.5, 0], /* davanti al rifugio, guardando la polvere */ seen: [], field: '', started: now, saved: now, play: 0, tut: 0,
     surprise: freshSurprise(),
     world: 0,
+    style: freshStyle(),
   };
 }
 /**
@@ -199,7 +202,15 @@ export function buyBot(s: State, b: Bot, zone: number) {
   return true;
 }
 export const botMult = (s: State) => (hasPerk(s, 'officina') ? 1.5 : 1) * (hasPerk(s, 'officina2') ? 3 : 1) * prestigeMult(s.world); // × bonus dei mondi
-export const botRate = (s: State, b: Bot) => b.rate * botMult(s);
+// robot che crescono: più ne hai di un tipo, più quel tipo sale di livello (più grande, finiture, pezzi in più)
+// e lavora un po' meglio. Livello 1 da 1 a 4 robot, poi 2 a 5, 3 a 15, 4 a 30, 5 a 60.
+export const BOT_LEVELS = [5, 15, 30, 60];
+export const BOT_LEVEL_BONUS = 0.1; // +10% di kg/s per livello oltre il primo
+export const botLevel = (n: number) => 1 + BOT_LEVELS.filter((x) => n >= x).length;
+/** Quanti robot di quel tipo servono per il prossimo livello (0 = livello massimo). */
+export const botNextAt = (n: number) => BOT_LEVELS.find((x) => n < x) ?? 0;
+export const botLevelMult = (s: State, id: string) => 1 + BOT_LEVEL_BONUS * (botLevel(botCount(s, id)) - 1);
+export const botRate = (s: State, b: Bot) => b.rate * botMult(s) * botLevelMult(s, b.id);
 
 /** Zona aperta? La 0 sì, le altre quando la precedente è pulita abbastanza. */
 export function zoneOpen(f: Field, z: number): boolean {

@@ -90,7 +90,7 @@ function playWorld(s: G.State): number | null {
     if (t % 3600 === 0 && t) log(t, `crediti ${fmtKg(s.kg)} · robot ${fmtKg(G.autoRate(s, f))}/s · zone ${ZONES.map((_, i) => Math.round(f.zonePct(i) * 100)).join('/')}%`);
     if (f.cleanedKg() >= f.total0 * PRESTIGE_AT) {
       log(t, `MONDO PULITO al ${Math.round(PRESTIGE_AT * 100)}%: si parte`);
-      console.log('robot:', BOTS.map((b) => `${b.id}×${G.botCount(s, b.id)}`).join(' '));
+      console.log('robot:', BOTS.map((b) => `${b.id}×${G.botCount(s, b.id)} (liv. ${G.botLevel(G.botCount(s, b.id))})`).join(' '));
       return t;
     }
   }

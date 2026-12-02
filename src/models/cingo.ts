@@ -17,6 +17,8 @@ export type CingoModel = {
   body: THREE.Object3D;
   /** Punto del mucchio: scala 0,5 come il corpo di Bidino, la sua y=0,84 cade sulla bocca del cassone. */
   pile: THREE.Object3D;
+  /** Punto del cappello (src/models/accessories.ts): in cima alla cupola, y in su, scala 1. */
+  head: THREE.Object3D;
   anim(t: number, dt: number, s: CingoState): void;
 };
 
@@ -252,7 +254,12 @@ export function makeCingo(): CingoModel {
   // lampeggiante arancione sulla cupola: si accende quando aspira
   const bc = beacon(ORANGE, 0.032);
   bc.g.position.set(0, HC + HR * 0.9, -0.01);
+  bc.g.name = 'beacon'; // col cappello si nasconde
   head.add(bc.g);
+  // aggancio del cappello: sulla cupola, gira e si piega con la testa
+  const hatAt = group([], { p: [0, HC + HR * 0.8, 0] });
+  hatAt.name = 'head';
+  head.add(hatAt);
 
   // ---------- braccia telescopiche con pinza a morsa ----------
   type Arm = { sh: THREE.Group; tele: THREE.Group; jaws: THREE.Group[] };
@@ -374,5 +381,5 @@ export function makeCingo(): CingoModel {
     battLed.emissiveIntensity = 1 + 0.8 * Math.sin(t * 1.3);
   };
   anim(0, 0.016, { speed: 0, sucking: false, riding: false });
-  return { group: g, hand, body, pile, anim };
+  return { group: g, hand, body, pile, head: hatAt, anim };
 }

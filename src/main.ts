@@ -35,6 +35,11 @@ import { camAim, createSurprises } from './events'; // eventi a sorpresa e boss 
 import { PRESTIGE_AT, activeWorld, applyWorld, collide, travelState, worldName } from './worlds';
 import { applySky, createScenery } from './scenery';
 import { arrivalFade, renderWorlds, travelFade } from './worldsUi';
+// stile dei personaggi (cappelli, vernici, scie) e robot che crescono di livello
+import { newUnlocks, styleOf, cosmetic } from './cosmetics';
+import { decorateRobot, dressChar, makeHat } from './models/accessories';
+import { createTrail } from './trail';
+import { renderStile } from './styleShop';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -211,11 +216,17 @@ function exercise(anim: (t: number, dt: number, st: any) => void, extra: Record<
   };
 }
 // personaggio giocabile: Bidino o quelli comprati (stessa forma: mano per l'attrezzo, corpo, punto del mucchio)
-type CharModel = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; anim(t: number, dt: number, st: { speed: number; sucking: boolean; riding: boolean }): void };
+type CharModel = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; head?: THREE.Object3D; anim(t: number, dt: number, st: { speed: number; sucking: boolean; riding: boolean }): void };
 const MAKERS: Record<string, () => CharModel> = { bidino: makeBidino, cingo: makeCingo };
 function buildChar(id: string): CharModel {
   const m = (MAKERS[id] || makeBidino)();
-  optimizeModel(m.group, exercise(m.anim, [{ riding: false }, { riding: true }]), [m.hand, m.body, m.pile]);
+  // stile: vernice e cappello prima di fondere le parti; l'elica gira con l'animazione del personaggio
+  const st = styleOf(s), hatAnim = dressChar(m, id, st.hat, st.paint);
+  if (hatAnim) {
+    const a = m.anim;
+    m.anim = (t, dt, x) => (a(t, dt, x), hatAnim(t, dt, x.speed, x.sucking));
+  }
+  optimizeModel(m.group, exercise(m.anim, [{ riding: false }, { riding: true }]), [m.hand, m.body, m.pile, m.head]);
   m.anim(0, 0.016, { speed: 0, sucking: false, riding: false });
   return m;
 }
@@ -223,8 +234,8 @@ let charId = 'bidino';
 let bidino = buildChar(charId);
 scene.add(bidino.group);
 /** Cambia personaggio: nuovo modello, l'attrezzo passa nella sua mano, il mucchio sul suo cassone. */
-function setChar(id: string) {
-  if (id === charId) return;
+function setChar(id: string, restyle = false) {
+  if (id === charId && !restyle) return; // restyle: stesso personaggio, cappello o vernice nuovi
   charId = id;
   bidino.group.removeFromParent();
   bidino = buildChar(id);
@@ -256,6 +267,8 @@ function equip() {
   renderToolCard();
 }
 const P = { x: 0, z: 6, h: Math.PI, vx: 0, vz: 0, speed: 0 };
+const trail = createTrail(scene); // scia dello stile (src/trail.ts)
+const _trailAt = new THREE.Vector3();
 const root = () => (toolModel?.mount === 'ride' ? toolModel.group : bidino.group);
 
 // ---------- camera ----------
@@ -1002,7 +1015,7 @@ function updatePile(dt: number) {
 }
 
 // ---------- robot ----------
-type Robo = { model: ReturnType<typeof makeRobot>; bot: Bot; zone: number; x: number; z: number; h: number; budget: number; rate: number; target: Item | null; wander: [number, number] | null; stuck: number; v: number };
+type Robo = { lvl: number; model: ReturnType<typeof makeRobot>; bot: Bot; zone: number; x: number; z: number; h: number; budget: number; rate: number; target: Item | null; wander: [number, number] | null; stuck: number; v: number };
 let robos: Robo[] = [];
 let crewKey = '';
 function syncRobots(force = false) {
@@ -1015,8 +1028,9 @@ function syncRobots(force = false) {
   robos = [];
   for (const c of cr) {
     const show = c.bot.id === 'droni' || c.bot.id === 'dirigibile' ? 1 : Math.min(c.n, 3);
+    const lvl = G.botLevel(G.botCount(s, c.bot.id)); // livello del tipo: cambia il modello
     for (let i = 0; i < show; i++) {
-      const prev = old.find((r) => r.bot.id === c.bot.id && !robos.includes(r));
+      const prev = old.find((r) => r.bot.id === c.bot.id && r.lvl === lvl && !robos.includes(r));
       if (prev) {
         old.splice(old.indexOf(prev), 1);
         prev.rate = c.rate / show;
@@ -1024,7 +1038,7 @@ function syncRobots(force = false) {
         robos.push(prev);
         continue;
       }
-      const model = makeRobot(c.bot.id);
+      const model = decorateRobot(makeRobot(c.bot.id), lvl);
       optimizeModel(model.group, exercise(model.anim), [model.nozzle]);
       scene.add(model.group);
       // nasce vicino a Bidino, dentro la zona
@@ -1034,7 +1048,7 @@ function syncRobots(force = false) {
         x = P.x;
         z = P.z;
       }
-      robos.push({ model, bot: c.bot, zone: c.zone, x, z, h: a, budget: 0, rate: c.rate / show, target: null, wander: null, stuck: 0, v: 0 });
+      robos.push({ lvl, model, bot: c.bot, zone: c.zone, x, z, h: a, budget: 0, rate: c.rate / show, target: null, wander: null, stuck: 0, v: 0 });
     }
   }
   for (const r of old) scene.remove(r.model.group);
@@ -1594,9 +1608,9 @@ function affordable() {
 }
 
 // ---------- shop ----------
-type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'personaggi' | 'album' | 'trofei' | 'mappa';
+type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'personaggi' | 'stile' | 'album' | 'trofei' | 'mappa';
 let tab: Tab = 'attrezzi';
-const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
+const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['stile', 'Stile'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
 function toggleShop() {
   if ($('shop').hidden) openShop();
   else closeShop();
@@ -1615,7 +1629,7 @@ $('shop').addEventListener('click', (e) => e.target === $('shop') && closeShop()
 let paneSig = '';
 function renderShop(force: boolean) {
   $('shopCash').textContent = fmtKg(s.kg);
-  const sig = tab + '|' + JSON.stringify([s.tool, s.tools, s.tracks, s.bots, s.perks, s.zoneSel, G.zonesOpen(field), s.fun.trophies.length, tab === 'album' ? s.fun.counts : 0]) + '|' + Math.floor(Math.log10(s.kg + 1) * 20);
+  const sig = tab + '|' + JSON.stringify([s.tool, s.tools, s.tracks, s.bots, s.perks, s.zoneSel, G.zonesOpen(field), s.fun.trophies.length, tab === 'album' ? s.fun.counts : 0, tab === 'stile' ? [s.style, s.char, s.fun.level, s.fun.golden] : 0]) + '|' + Math.floor(Math.log10(s.kg + 1) * 20);
   if (!force && sig === paneSig) {
     // aggiorna solo i bottoni (abilitati o no)
     document.querySelectorAll<HTMLButtonElement>('#pane [data-cost]').forEach((b) => (b.disabled = s.kg < Number(b.dataset.cost)));
@@ -1725,9 +1739,12 @@ function renderShop(force: boolean) {
     BOTS.forEach((b, i) => {
       const n = G.botCount(s, b.id), here = G.botsIn(s, b.id, s.zoneSel), c = G.botCost(s, b);
       const seen = n > 0 || s.total >= b.base * 0.3 || i === 0;
+      // livello del tipo (crescono con quanti ne hai): "liv. 3 · prossimo a 30"
+      const lv = G.botLevel(n), nextAt = G.botNextAt(n);
+      const lvTxt = n ? ` · liv. ${lv}${nextAt ? ` · prossimo a ${nextAt}` : ' (max)'}` : '';
       row({
-        pic: seen ? thumb('robot', b.id) : undefined, title: seen ? b.name : '???', n: n ? `×${n}` : '', desc: seen ? b.desc : 'Raccogli di più per scoprirlo.',
-        stat: seen ? `${fmtKg(G.botRate(s, b))}/s ciascuno · forza ${b.tier} · qui: ${here}` : '', btn: fmtKg(c), small: `in ${ZONES[s.zoneSel].name.replace(/^(Il|La) /, '')}`,
+        pic: seen ? thumb('robot', b.id + (lv > 1 ? ':' + lv : ''), lv > 1 ? () => decorateRobot(makeRobot(b.id), lv).group : undefined) : undefined, title: seen ? b.name : '???', n: n ? `×${n}${lvTxt}` : '', desc: seen ? b.desc : 'Raccogli di più per scoprirlo.',
+        stat: seen ? `${fmtKg(G.botRate(s, b))}/s ciascuno${lv > 1 ? ` (+${Math.round((lv - 1) * G.BOT_LEVEL_BONUS * 100)}% livello)` : ''} · forza ${b.tier} · qui: ${here}` : '', btn: fmtKg(c), small: `in ${ZONES[s.zoneSel].name.replace(/^(Il|La) /, '')}`,
         cost: c, dis: !seen, cls: seen ? '' : 'locked',
         on: () => {
           if (G.buyBot(s, b, s.zoneSel)) {
@@ -1790,6 +1807,28 @@ function renderShop(force: boolean) {
         },
       });
     }
+  } else if (tab === 'stile') {
+    renderStile({
+      s, pane, row, note,
+      preview: (hat, paint, hatOnly) =>
+        thumb(hatOnly ? 'hat' : 'style', hatOnly ? hat : `${s.char}:${hat}:${paint}`, () => {
+          if (hatOnly) return makeHat(hat)?.g || new THREE.Group();
+          const m = (MAKERS[s.char] || makeBidino)();
+          dressChar(m, s.char, hat, paint);
+          return m.group;
+        }),
+      apply: (c, bought) => {
+        if (c.slot === 'trail') trail.set(styleOf(s).trail);
+        else setChar(s.char, true);
+        if (bought) {
+          sfx.upgrade();
+          fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 120, 0.9);
+        } else sfx.tab();
+        hop = 1;
+        save();
+      },
+      cantAfford: () => sfx.cantAfford(),
+    });
   } else if (tab === 'bonus') {
     for (const p of PERKS) {
       const own = G.hasPerk(s, p.id), open = G.zonesOpen(field) > p.needZone;
@@ -1898,7 +1937,7 @@ function drawMap() {
 // ---------- miniature dei modelli per lo shop ----------
 const thumbs = new Map<string, string>();
 let thumbR: THREE.WebGLRenderer | null = null;
-function thumb(kind: 'tool' | 'robot' | 'trash' | 'char', id: string): string {
+function thumb(kind: 'tool' | 'robot' | 'trash' | 'char' | 'style' | 'hat', id: string, make?: () => THREE.Object3D): string {
   const key = kind + id;
   const got = thumbs.get(key);
   if (got) return got;
@@ -1914,7 +1953,7 @@ function thumb(kind: 'tool' | 'robot' | 'trash' | 'char', id: string): string {
     const dl = new THREE.DirectionalLight(0xffffff, 2.5);
     dl.position.set(2, 3, 4);
     sc.add(dl);
-    const obj = kind === 'tool' ? makeTool(id).group : kind === 'robot' ? makeRobot(id).group : kind === 'char' ? (MAKERS[id] || makeBidino)().group : new THREE.Mesh(trashGeometry(id), trashMaterial);
+    const obj = make ? make() : kind === 'tool' ? makeTool(id).group : kind === 'robot' ? makeRobot(id).group : kind === 'char' ? (MAKERS[id] || makeBidino)().group : new THREE.Mesh(trashGeometry(id), trashMaterial);
     sc.add(obj);
     obj.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
@@ -2150,6 +2189,7 @@ function frame(t: number) {
   updatePuffs(dt);
   updateClods(dt);
   fx.update(dt);
+  trail.update(dt, now, bidino.group.getWorldPosition(_trailAt), P.h, started ? Math.abs(P.speed) : 0);
   mark('fx');
   updateCamera(dt);
   view.update(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7, camera, dt);
@@ -2175,6 +2215,7 @@ function frame(t: number) {
     if (now - funAt > 1) {
       funAt = now;
       trophies();
+      for (const c of newUnlocks(s)) sideNote('Nuovo stile sbloccato', c.name, 'Lo trovi nello shop, scheda Stile.', '🎩');
       milestones();
       worldCompare();
       fx.life(P.x, P.z, (x, z) => {
@@ -2356,7 +2397,18 @@ async function boot() {
     s.char = qc;
   }
   if (!MAKERS[s.char]) s.char = 'bidino';
-  setChar(s.char);
+  // stile: test ?hat=corona&paint=oro&trail=bolle; sblocchi già guadagnati (salvataggi vecchi) senza annunci
+  const sty = styleOf(s);
+  for (const k of ['hat', 'paint', 'trail'] as const) {
+    const v = q.get(k);
+    if (v !== null && (v === '' || cosmetic(v)?.slot === k)) {
+      sty[k] = v || (k === 'paint' ? 'base' : '');
+      if (v && !sty.owned.includes(v)) sty.owned.push(v);
+    }
+  }
+  newUnlocks(s, true);
+  trail.set(sty.trail);
+  setChar(s.char, true);
   equip();
   syncFence();
   cam.target.set(P.x, groundY(P.x, P.z) + 1, P.z);
