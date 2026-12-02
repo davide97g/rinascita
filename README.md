@@ -65,6 +65,28 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   migliore), nick del portale (`vg-player`), senza rete record locale e invio in coda. Scena a parte: il mondo resta
   fermo e al ritorno i robot recuperano il tempo. Bottone sul titolo e nello shop.
 
+- Gioca insieme (`src/coop.ts`, server `../../videogiochi/coop/trash-me.ts`): multiplayer cooperativo online, separato
+  dal gioco da soli. Bottone "Gioca insieme" sul titolo → "Crea partita" o codice di 4 lettere + "Entra" (nick del
+  portale `vg-player`); link da condividere `?coop=ABCD` (bottone Invita: Web Share sul telefono, altrimenti copia).
+  Max 6 giocatori. Ogni partita è nuova da zero nel mondo 1 (Bocchetta, minuzie, senza tutorial): il salvataggio da
+  soli non si legge né si scrive (niente localStorage, niente `/api/save`, niente foto prima/dopo); Esci ricarica
+  il gioco da soli.
+  - In comune (deciso dal server): il mondo (ogni raccolto sparisce per tutti, a pacchetti ogni ~100 ms; chi entra o
+    rientra riceve il bitset dei raccolti), il salvadanaio dei crediti (gli scarichi ci versano, gli acquisti passano
+    dal server con sì/no: nessuno spende crediti che non ci sono), robot e bonus. Giorno e notte seguono l'ora della
+    stanza. Per ciascuno: cestino, attrezzi, potenziamenti, personaggio, stile (comprati dal salvadanaio); livelli,
+    missioni, trofei restano sul dispositivo e non si salvano.
+  - Robot: li fa lavorare solo l'host (il primo collegato ancora presente, ⚙ nella lista); se esce passa al
+    successivo. Gli altri li vedono girare e i loro raccolti arrivano dal server.
+  - Gli altri si vedono: personaggio con cappello e vernice, attrezzo, nome sopra, posizione interpolata (10 al
+    secondo), sbuffi quando aspirano, i pezzi che raccolgono qui vicino volano nel loro bocchettone, balle allo
+    scarico e il cartellino "Marco ha scaricato 3,2 kg". HUD della stanza in basso a sinistra (codice, giocatori con
+    i kg versati, robot, stato della connessione; sul telefono si apre toccando il codice).
+  - Spenti in partita insieme: eventi a sorpresa, boss, Sfida del giorno, viaggi in altri mondi, "Ricomincia",
+    recupero a gioco chiuso. Ricaricando con `?coop=ABCD` si rientra con mondo, salvadanaio e i propri attrezzi (li
+    tiene il server per id segreto); il cestino e i livelli ripartono. La stanza vive nella memoria del server e
+    sparisce 6 ore dopo che è uscito l'ultimo.
+
 ## Comandi
 
 - `bun run dev` — build + http://localhost:5297 (il salvataggio online usa `bun ../../videogiochi/scores/server.ts` su :8790,
@@ -72,6 +94,11 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - `bun run sim [ore]` — giocatore simulato: quando compra gli attrezzi, quando apre le zone, quanto ci mette (bilancia `src/data.ts`)
 - `bun run check` — typecheck
 - `bun run zip` — zip per itch.io
+
+Partita insieme in locale: `COOP_DEV=1 PORT=8793 bun ../../videogiochi/coop/trash-me.ts` (con `COOP_DEV=1` accetta
+`?give=N` che versa crediti nel salvadanaio), poi `?coop=new` crea, `?coop=ABCD` entra, `?coopport=8794` server su
+un'altra porta (solo in locale), `?coop=ABCD&bot` un secondo giocatore che aspira e scarica da solo. In console
+`tm.coop` (`players()`, `remotes()`, `host`, `buy(k, id)`).
 
 Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?notut` senza tutorial, `?reset`, `?offline` niente server, `?give=1e6`,
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
@@ -95,6 +122,7 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
 - `src/data.ts` rifiuti, zone, attrezzi, potenziamenti, robot, bonus (economia)
 - `src/field.ts` il mondo procedurale: celle da 4 m, 8 slot ciascuna + colossi su reticolo; bitset dei raccolti (RLE)
 - `src/game.ts` stato, acquisti, robot per zona, lavoro "astratto" e a gioco chiuso
+- `src/coop.ts` partita insieme: rete (raccolti, crediti, acquisti), gli altri giocatori, HUD della stanza, ingresso dal titolo
 - `src/sync.ts` salvataggio sul server dei videogiochi (`/api/save/trash-me`, id segreto `vg-player`)
 - `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk (culling + LOD), `src/nature.ts` la rinascita
 - `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `cingo.ts`, `tools.ts`, `robots.ts`, `trees.ts`

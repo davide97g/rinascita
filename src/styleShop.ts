@@ -15,6 +15,8 @@ export type StileDeps = {
   /** Lo stile è cambiato: ricostruisci il personaggio, la scia, salva. */
   apply: (c: Cosmetic, bought: boolean) => void;
   cantAfford: () => void;
+  /** Multiplayer: compra passando dal server; `done` quando dice sì (poi si indossa). */
+  buy?: (c: Cosmetic, done: () => void) => void;
 };
 
 /** Icone delle scie disegnate su canvas (non sono modelli). */
@@ -125,6 +127,7 @@ export function renderStile(d: StileDeps) {
         cls: on ? 'cur' : open || c.unlock.t === 'buy' ? '' : 'locked',
         on: () => {
           let bought = false;
+          if (!open && d.buy) return d.buy(c, () => (toggleCosmetic(s, c), d.apply(c, true)));
           if (!open) {
             if (!buyCosmetic(s, c)) return d.cantAfford();
             bought = true;

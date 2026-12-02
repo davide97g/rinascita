@@ -40,8 +40,13 @@ import { newUnlocks, styleOf, cosmetic } from './cosmetics';
 import { decorateRobot, dressChar, makeHat } from './models/accessories';
 import { createTrail } from './trail';
 import { renderStile } from './styleShop';
+// multiplayer cooperativo (src/coop.ts): partita a parte, mai il salvataggio da soli
+import { coopParam, createCoop, mountCoopEntry, type Coop } from './coop';
 
 const q = new URLSearchParams(location.search);
+// ?coop=CODICE (o ?coop=new): partita insieme, nuova da zero nel mondo 1; null = gioco da soli
+const COOP = coopParam();
+let coop: Coop | null = null;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hasPad = q.has('touch') || matchMedia('(pointer: coarse)').matches;
 const low = hasPad || q.has('low');
@@ -138,7 +143,7 @@ resize();
 
 // ---------- mondo ----------
 // mondo attivo (prestigio, src/worlds.ts): va scelto prima di generare il campo. ?world=N per i test
-applyWorld(q.has('world') ? Number(q.get('world')) : q.has('reset') ? 0 : (G.loadLocal()?.world ?? 0));
+applyWorld(COOP ? 0 : q.has('world') ? Number(q.get('world')) : q.has('reset') ? 0 : (G.loadLocal()?.world ?? 0));
 applySky(SKY_TOP, SKY_HOR, scene.fog as THREE.Fog, hemi);
 const arrived = arrivalFade(); // dopo un viaggio: il nome del mondo nuovo che sfuma
 const field = new Field();
@@ -219,9 +224,14 @@ function exercise(anim: (t: number, dt: number, st: any) => void, extra: Record<
 type CharModel = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; head?: THREE.Object3D; anim(t: number, dt: number, st: { speed: number; sucking: boolean; riding: boolean }): void };
 const MAKERS: Record<string, () => CharModel> = { bidino: makeBidino, cingo: makeCingo };
 function buildChar(id: string): CharModel {
+  const st = styleOf(s);
+  return makeCharFor(id, st.hat, st.paint);
+}
+/** Personaggio con un certo stile (anche per gli altri giocatori in multiplayer). */
+function makeCharFor(id: string, hat: string, paint: string): CharModel {
   const m = (MAKERS[id] || makeBidino)();
   // stile: vernice e cappello prima di fondere le parti; l'elica gira con l'animazione del personaggio
-  const st = styleOf(s), hatAnim = dressChar(m, id, st.hat, st.paint);
+  const hatAnim = dressChar(m, id, hat, paint);
   if (hatAnim) {
     const a = m.anim;
     m.anim = (t, dt, x) => (a(t, dt, x), hatAnim(t, dt, x.speed, x.sucking));
@@ -407,7 +417,7 @@ const daily = createDaily({
 });
 
 // ---------- volo dei rifiuti verso il bocchettone ----------
-type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number; free: boolean; dustT: number };
+type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo | 'net'; id: number; free: boolean; dustT: number }; // 'net' = raccolto da un altro giocatore (multiplayer)
 
 // ---------- vibrazione (solo telefono) ----------
 let buzzAt = 0;
@@ -456,7 +466,8 @@ function drawFlyers() {
 const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
 function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number, toolTier = 6) {
   const t = TRASH[it.kind];
-  if (!field.remove(it.id, it)) return;
+  // multiplayer: il raccolto va anche agli altri (tranne quelli arrivati da loro)
+  if (!(coop ? coop.removeAs(by === 'me' ? 'p' : by === 'net' ? '' : 'r', it) : field.remove(it.id, it))) return;
   view.hide(it.id);
   if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
   const m = getMesh(it.kind);
@@ -641,7 +652,7 @@ let gainAcc = 0, gainAt = 0;
 function arrive(f: Flyer) {
   const t = TRASH[f.kind];
   if (f.by === 'me') G.stash(s, f.kg);
-  else G.earn(s, f.kg);
+  else if (f.by !== 'net') earnBots(f.kg);
   const nz = f.to();
   dust(nz, 0.25 + t.tier * 0.12, 2);
   if (f.by === 'me') {
@@ -735,6 +746,7 @@ function levelUp() {
   const fn = s.fun;
   const reward = Math.max(5, G.gear(s).bin * 0.5) * G.creditMult(s);
   s.kg += reward;
+  coop?.bonus(reward); // multiplayer: nel salvadanaio comune
   buzz([40, 60, 40, 60, 120], 0);
   banner(`LIVELLO ${fn.level}!`, `${F.title(fn.level)} · +${fmtKg(reward)} crediti`);
   fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 200, 1);
@@ -770,6 +782,7 @@ function updateMissions() {
       doneAt.set(m.id, now);
       const c = m.reward * G.creditMult(s);
       s.kg += c;
+      coop?.bonus(c);
       fn.missionsDone++;
       sfx.treasure();
       const el = document.querySelector<HTMLElement>(`[data-m="${m.id}"]`);
@@ -962,6 +975,7 @@ function updateGold(dt: number, g: ReturnType<typeof G.gear>, on: boolean, cx: n
     if (k >= 1) {
       const c = Math.max(G.gear(s).tier === 0 ? 0 : 10, G.gear(s).bin * 1.5) * G.creditMult(s); // Bocchetta: premio piccolo
       s.kg += c;
+      coop?.bonus(c);
       s.fun.golden++;
       for (const m of s.fun.missions) if (m.kind === 'gold') m.got++;
       F.addXp(s.fun, c * 0.3) && levelUp();
@@ -1054,9 +1068,17 @@ function syncRobots(force = false) {
   for (const r of old) scene.remove(r.model.group);
 }
 const _it = {} as Item;
+/** Kg dei robot: crediti subito (in multiplayer li paga il server, solo dall'host). */
+function earnBots(kg: number) {
+  const k0 = s.kg;
+  G.earn(s, kg);
+  coop?.robots(kg, s.kg - k0);
+}
 function updateRobots(dt: number) {
+  // multiplayer: i robot li fa lavorare solo l'host; gli altri li vedono girare (i raccolti arrivano dal server)
+  const vis = !!coop && !coop.host;
   for (const r of robos) {
-    r.budget += r.rate * dt;
+    if (!vis) r.budget += r.rate * dt;
     const R = 1.2 + r.bot.tier * 0.9 + (r.model.hover ? 6 : 0);
     // trova il prossimo rifiuto aspirabile vicino
     if (!r.target || field.isRemoved(r.target.id)) {
@@ -1116,14 +1138,14 @@ function updateRobots(dt: number) {
       if (r.budget > r.rate * 3) {
         const extra = r.budget - r.rate * 1.5;
         const got = field.sweep(r.zone, extra, r.bot.tier, abstractItem);
-        G.earn(s, got);
+        earnBots(got);
         r.budget -= extra;
       }
     }
     const y = groundY(r.x, r.z) + (r.model.hover || 0) + (r.model.hover ? Math.sin(now * 1.3 + r.h) * 0.4 : 0);
     r.model.group.position.set(r.x, y, r.z);
     r.model.group.rotation.y = r.h;
-    r.model.anim(now, dt, { speed: Math.abs(r.v), sucking: suckNow || r.budget > 0 });
+    r.model.anim(now, dt, { speed: Math.abs(r.v), sucking: suckNow || r.budget > 0 || (vis && !!r.target) });
   }
 }
 /** Un rifiuto tolto "fuori scena" (robot di altre zone, gioco chiuso). */
@@ -1293,7 +1315,9 @@ function updateBin(dt: number, cap: number) {
       unloadGot = 0;
     }
     const k = Math.max(cap / 2, 0.5) * dt;
+    const b0 = s.bin;
     const c = G.unload(s, k);
+    coop?.unloadPart(b0 - s.bin, c);
     unloadGot += c;
     unloadFl += dt;
     if (unloadFl > 0.12) {
@@ -1312,7 +1336,10 @@ function updateBin(dt: number, cap: number) {
     if (courierT > 4) {
       courierT = 0;
       dust(new THREE.Vector3(P.x, groundY(P.x, P.z) + 2.5, P.z), 0.8, 8);
+      const b0 = s.bin;
       const c = G.unload(s, s.bin);
+      coop?.unloadPart(b0, c);
+      coop?.unloadDone();
       sfx.upgrade();
       floatAt(P.x, P.z, '+' + fmtKg(c) + ' crediti', true);
       save();
@@ -1342,6 +1369,7 @@ function updateBin(dt: number, cap: number) {
 }
 function finishUnload() {
   unloading = false;
+  coop?.unloadDone(); // multiplayer: lo scarico va nel salvadanaio comune
   if (unloadGot > 0) {
     sfx.upgrade();
     buzz([30, 40, 30, 40, 90], 0);
@@ -1733,7 +1761,7 @@ function renderShop(force: boolean) {
         cls: cur ? 'cur' : !own && !prevOwned ? 'locked' : '',
         on: () => {
           const wasOwn = own;
-          if (G.buyTool(s, t)) {
+          const done = () => {
             wasOwn ? sfx.tab() : sfx.upgrade();
             equip();
             if (!wasOwn) {
@@ -1742,7 +1770,10 @@ function renderShop(force: boolean) {
               hop = 1;
             }
             save();
-          } else sfx.cantAfford();
+          };
+          if (coop) return coopBuy('tool', t.id, done);
+          if (G.buyTool(s, t)) done();
+          else sfx.cantAfford();
         },
       });
     });
@@ -1750,7 +1781,7 @@ function renderShop(force: boolean) {
     note(`Potenziamenti di ${G.tool(s).name}. Cambiando attrezzo ripartono da zero (e costano in proporzione).`);
     for (const tr of TRACKS) {
       const lv = G.trackLv(s, tr.id), max = lv >= tr.max, c = G.trackCost(s, tr);
-      row({ title: tr.name, n: `liv. ${lv}`, desc: tr.desc, btn: max ? 'Al massimo' : fmtKg(c), cost: max ? undefined : c, dis: max, on: () => (G.buyTrack(s, tr) ? (sfx.buy(), renderToolCard(), save()) : sfx.cantAfford()) });
+      row({ title: tr.name, n: `liv. ${lv}`, desc: tr.desc, btn: max ? 'Al massimo' : fmtKg(c), cost: max ? undefined : c, dis: max, on: () => (coop ? coopBuy('track', tr.id, () => (sfx.buy(), renderToolCard())) : G.buyTrack(s, tr) ? (sfx.buy(), renderToolCard(), save()) : sfx.cantAfford()) });
     }
   } else if (tab === 'robot') {
     const open = G.zonesOpen(field);
@@ -1781,13 +1812,16 @@ function renderShop(force: boolean) {
         stat: seen ? `${fmtKg(G.botRate(s, b))}/s ciascuno${lv > 1 ? ` (+${Math.round((lv - 1) * G.BOT_LEVEL_BONUS * 100)}% livello)` : ''} · forza ${b.tier} · qui: ${here}` : '', btn: fmtKg(c), small: `in ${ZONES[s.zoneSel].name.replace(/^(Il|La) /, '')}`,
         cost: c, dis: !seen, cls: seen ? '' : 'locked',
         on: () => {
-          if (G.buyBot(s, b, s.zoneSel)) {
+          const done = () => {
             sfx.buy();
             for (const m of s.fun.missions) if (m.kind === 'bot') m.got++;
             fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1, P.z), 60, 0.8);
             syncRobots(true);
             save();
-          } else sfx.cantAfford();
+          };
+          if (coop) return coopBuy('bot', b.id, done, s.zoneSel);
+          if (G.buyBot(s, b, s.zoneSel)) done();
+          else sfx.cantAfford();
         },
       });
     });
@@ -1829,17 +1863,22 @@ function renderShop(force: boolean) {
         pic: thumb('char', c.id), title: c.name, desc: c.desc, btn: cur ? 'In campo' : own ? 'Usa' : fmtKg(c.cost), small: !own ? 'compra' : undefined,
         cost: own ? undefined : c.cost, dis: cur, eq: cur, cls: cur ? 'cur' : '',
         on: () => {
+          if (coop) return coopBuy('char', c.id, () => charPicked(c, own));
           if (!G.pickChar(s, c.id)) return sfx.cantAfford();
-          setChar(c.id);
-          if (!own) {
-            banner(c.name.toUpperCase(), 'nuovo personaggio');
-            fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 220, 1.1);
-            sfx.upgrade();
-          } else sfx.tab();
-          hop = 1;
-          save();
+          charPicked(c, own);
         },
       });
+    }
+    // personaggio comprato o messo in campo (da soli subito, in multiplayer dopo il sì del server)
+    function charPicked(c: G.Char, own: boolean) {
+      setChar(c.id);
+      if (!own) {
+        banner(c.name.toUpperCase(), 'nuovo personaggio');
+        fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 220, 1.1);
+        sfx.upgrade();
+      } else sfx.tab();
+      hop = 1;
+      save();
     }
   } else if (tab === 'stile') {
     renderStile({
@@ -1862,13 +1901,14 @@ function renderShop(force: boolean) {
         save();
       },
       cantAfford: () => sfx.cantAfford(),
+      buy: coop ? (c, done) => coopBuy('style', c.id, done) : undefined, // multiplayer: dal salvadanaio comune
     });
   } else if (tab === 'bonus') {
     for (const p of PERKS) {
       const own = G.hasPerk(s, p.id), open = G.zonesOpen(field) > p.needZone;
       row({
         title: open ? p.name : '???', desc: open ? p.desc : `Si sblocca aprendo ${ZONES[p.needZone].name.toLowerCase()}.`, btn: own ? 'Preso' : fmtKg(p.cost), cost: own ? undefined : p.cost, dis: own || !open, eq: own,
-        cls: open ? '' : 'locked', on: () => (G.buyPerk(s, p.id) ? (sfx.upgrade(), save()) : sfx.cantAfford()),
+        cls: open ? '' : 'locked', on: () => (coop ? coopBuy('perk', p.id, () => sfx.upgrade()) : G.buyPerk(s, p.id) ? (sfx.upgrade(), save()) : sfx.cantAfford()),
       });
     }
   } else {
@@ -1888,7 +1928,8 @@ function renderShop(force: boolean) {
       (r.querySelector('i') as HTMLElement).style.width = (field.zonePct(i) * 100).toFixed(1) + '%';
       pane.appendChild(r);
     });
-    ba.mapRow(pane); // prima/dopo delle zone che li hanno
+    if (!coop) ba.mapRow(pane); // prima/dopo delle zone che li hanno
+    if (coop) return note(`Partita insieme ${coop.code}: niente viaggi in altri mondi né «Ricomincia», il salvataggio da soli resta com’è.`);
     note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
     renderWorlds(pane, { world: s.world, pct: field.cleanedKg() / field.total0, onTravel: () => void travel() }); // prestigio
     if (s.total >= 50) {
@@ -1921,6 +1962,15 @@ function renderShop(force: boolean) {
     };
     pane.appendChild(reset);
   }
+}
+/** Multiplayer: l'acquisto passa dal server (salvadanaio comune, sì o no); poi gli stessi effetti del gioco da soli. */
+function coopBuy(k: Parameters<Coop['buy']>[0], id: string, done: () => void, zone?: number) {
+  void coop!.buy(k, id, zone).then((ok) => {
+    if (ok) done();
+    else sfx.cantAfford();
+    if (!$('shop').hidden) renderShop(true);
+    hud();
+  });
 }
 function drawMap() {
   const cv = document.getElementById('map') as HTMLCanvasElement | null;
@@ -2025,7 +2075,7 @@ const tut = createTutorial({
 let saving = false;
 let traveling = false; // in viaggio verso un altro mondo: il campo in memoria è quello vecchio, non si salva più
 async function save(remote = false, keepalive = false) {
-  if (traveling) return;
+  if (traveling || coop) return; // la partita insieme vive sul server: niente salvataggio da soli
   G.snapshot(s, field);
   G.saveLocal(s);
   if (remote && !saving) {
@@ -2045,7 +2095,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') hiddenAt = Date.now();
 });
 async function comeBack() {
-  if (!hiddenAt) return;
+  if (!hiddenAt || coop) return; // multiplayer: niente recupero a gioco chiuso
   const away = (Date.now() - hiddenAt) / 1000;
   hiddenAt = 0;
   if (away > 20) await catchUp(away, false);
@@ -2084,7 +2134,7 @@ async function catchUp(seconds: number, fromServer: boolean) {
 // ---------- prestigio: nuovo mondo (src/worlds.ts, src/worldsUi.ts) ----------
 let worldOffered = false; // una volta per sessione (poi resta il bottone nella Mappa)
 function checkWorld() {
-  if (worldOffered || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
+  if (coop || worldOffered || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
   worldOffered = true;
   modal({ eyebrow: 'Mondo pulito!', title: 'Nuovo mondo', big: worldName(s.world + 1), text: 'Hai pulito questo mondo. Nello shop, scheda Mappa, puoi partire per un mondo nuovo: si riparte da zero, ma crediti e robot valgono di più per sempre.', ok: 'Vedi i mondi', then: () => ((tab = 'mappa'), openShop()) });
 }
@@ -2111,7 +2161,7 @@ function checkZones() {
   const open = G.zonesOpen(field);
   while (knownOpen < open) {
     const z = ZONES[knownOpen];
-    void ba.zoneOpened(knownOpen); // prima/dopo: foto "prima" della zona nuova
+    if (!coop) void ba.zoneOpened(knownOpen); // prima/dopo: foto "prima" della zona nuova (non in multiplayer)
     modal({ eyebrow: 'Nuova zona aperta', title: z.name, big: fmtKg(field.zoneKg0[knownOpen] - field.zoneKg[knownOpen]), text: `${z.blurb} Il recinto è giù: vai!`, ok: 'Andiamo' });
     sfx.reborn();
     knownOpen++;
@@ -2199,7 +2249,7 @@ function frame(t: number) {
     setDrive(frenzy > 0 ? 1 : Math.min(0.85, combo / 70), dt);
     mark('pre');
     updatePlayer(dt);
-    surprise.update(dt); // eventi a sorpresa e boss
+    if (!coop) surprise.update(dt); // eventi a sorpresa e boss (non in multiplayer)
     mark('player');
     updateRobots(dt);
     mark('robots');
@@ -2209,7 +2259,11 @@ function frame(t: number) {
     }
     // robot delle altre zone: lavoro "fuori scena" ogni mezzo secondo
     if (now - workAt > 0.5) {
-      G.work(s, field, now - workAt, 1, abstractItem, Math.max(0, zoneAt(P.x, P.z)));
+      if (!coop || coop.host) {
+        const k0 = s.kg;
+        const got = G.work(s, field, now - workAt, 1, abstractItem, Math.max(0, zoneAt(P.x, P.z)));
+        coop?.robots(got, s.kg - k0); // multiplayer: l'host manda i kg dei robot al server
+      }
       workAt = now;
     }
     mark('work');
@@ -2237,7 +2291,7 @@ function frame(t: number) {
   mark('view');
   nature.update(P.x, P.z, now);
   terrain.uniforms.uTime.value = now;
-  dn.update(dt, s.play, P.x, P.z, cleanAt, now); // giorno-notte
+  dn.update(dt, coop ? coop.playTime() : s.play, P.x, P.z, cleanAt, now); // giorno-notte (in multiplayer l'ora della stanza)
   setNight(dn.state.night); // grilli e gufo
   setMood(dn.state.night > 0.5 ? 'notte' : 'tema'); // brani Suno (se ci sono): di notte il suo
   mark('nature');
@@ -2258,7 +2312,7 @@ function frame(t: number) {
         const c = cellOf(x, z);
         return c >= 0 && field.cellZone[c] >= 0 && field.cellClean(c) >= 0.85;
       });
-      void ba.tick(); // prima/dopo: foto mancanti e confronto al 90%
+      if (!coop) void ba.tick(); // prima/dopo: foto mancanti e confronto al 90% (le foto sono della partita da soli)
     }
     setLife(Math.min(1, field.zonePct(Math.max(0, zoneAt(P.x, P.z))) * 1.1));
     if (gainAcc > 0 && now - gainAt > 0.3) {
@@ -2270,6 +2324,7 @@ function frame(t: number) {
       gainAcc = 0;
     }
   }
+  if (coop && started) coop.update(dt, now); // multiplayer: posizione, raccolti, crediti, gli altri
   if (started && now - saveAt > 12) {
     saveAt = now;
     void save(now - pushAt > 40 && (pushAt = now) > 0);
@@ -2355,10 +2410,25 @@ const share = createShare({
 
 // ---------- avvio ----------
 async function boot() {
+  let away = 0, fromServer = false;
+  if (coop) {
+    // multiplayer: partita nuova da zero (mondo 1, senza tutorial); il mondo e gli acquisti li dà il server
+    s.tut = G.TUT_DONE;
+    $('play').hidden = true;
+    $('loading').textContent = COOP === 'new' ? 'Creo la partita…' : `Entro nella partita ${COOP}…`;
+    try {
+      await coop.ready;
+    } catch {
+      $('loading').textContent = 'Partita non disponibile';
+      return;
+    }
+    const f = coop.takeField();
+    if (f) field.decode(f);
+    s.pos = [(Math.random() - 0.5) * 4, 7.5 + Math.random() * 2, 0]; // non tutti nello stesso punto
+  } else {
   const local = G.loadLocal();
   const remote = await pull();
   let st: G.State | null = local;
-  let away = 0, fromServer = false;
   if (remote?.data) {
     try {
       const r = Object.assign(G.fresh(), JSON.parse(remote.data)) as G.State;
@@ -2412,6 +2482,7 @@ async function boot() {
       arr[s.zoneSel] = (arr[s.zoneSel] || 0) + Number(n || 1);
     }
   }
+  } // fine del caricamento da soli
   P.x = s.pos[0];
   P.z = s.pos[1];
   P.h = s.pos[2];
@@ -2463,21 +2534,69 @@ async function boot() {
     workAt = now;
     canvas.focus();
     if (away > 5) await catchUp(away, fromServer);
+    if (coop) return toast('Partita insieme: aspirate, scaricate all’isola ecologica e i crediti finiscono nel salvadanaio comune. Invita gli amici col codice in basso.');
     if (s.total === 0 && !tut.active()) toast('Tieni premuto per aspirare. Quando il cestino è pieno, scaricalo all’isola ecologica accanto al rifugio.');
   };
   play.onclick = go;
   arrived?.();
-  if (q.has('play') || q.has('bot')) go();
-  daily.mount();
+  if (q.has('play') || q.has('bot') || coop) go();
+  if (!coop) {
+    daily.mount();
+    mountCoopEntry(); // bottone "Gioca insieme" sul titolo
+  }
   if (q.has('daily')) daily.open(true); // ?daily o ?daily=AAAA-MM-GG: dritti nella sfida
   setInterval(() => {
     s.pos = [P.x, P.z, P.h];
   }, 1000);
 }
+// ---------- multiplayer (src/coop.ts): main presta questi agganci ----------
+if (COOP)
+  coop = createCoop({
+    scene, field, P, groundY, toast, sideNote, dust,
+    s: () => s,
+    hide: abstractItem,
+    fly: (it, to) => {
+      if (flyers.length > 160) return false; // troppi in volo: sparisce e basta
+      launch(it, 'net', to, 2, 6);
+      return true;
+    },
+    robots: () => robos.map((r) => ({ x: r.x, z: r.z, nozzle: r.model.nozzle })),
+    makeChar: makeCharFor,
+    makeTool: (id) => {
+      const t = makeTool(id);
+      optimizeModel(t.group, exercise(t.anim), [t.nozzle, t.seat]);
+      return t;
+    },
+    bale: (x, z) => {
+      let st = stations[0], bd = 1e9;
+      for (const x2 of stations) {
+        const d = Math.hypot(x2.x - x, x2.z - z);
+        if (d < bd) (bd = d), (st = x2);
+      }
+      if (bd > STATION_R + 2 || Math.hypot(x - P.x, z - P.z) > 90) return;
+      const back = new THREE.Vector3((Math.random() - 0.5) * 5.4, 1.9, -2.6).applyAxisAngle(new THREE.Vector3(0, 1, 0), st.group.rotation.y).add(st.group.position);
+      fx.bale(new THREE.Vector3(x, groundY(x, z) + 1.2, z), back, 1);
+    },
+    confetti: (p, n) => fx.confetti(p, n, 0.8),
+    applied: (w) => {
+      if (w.me) {
+        if (w.charChanged) setChar(s.char);
+        equip();
+        renderToolCard();
+      }
+      if (w.bots) syncRobots(true);
+      if (!$('shop').hidden) renderShop(true);
+    },
+    hostChanged: (h) => {
+      workAt = now; // i robot ripartono da adesso, senza recuperare il tempo
+      if (h && Object.keys(s.bots).length) toast('Ora i robot della partita girano sul tuo dispositivo');
+    },
+    flags: () => (sucking() ? 1 : 0) | (unloading ? 2 : 0),
+  }, COOP);
 requestAnimationFrame(frame);
 void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };
