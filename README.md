@@ -27,6 +27,13 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   (60%, 100% con "Turni di notte"). Il server salva lo stato e i kg/s dei robot; al ritorno dice quanto tempo è
   passato col suo orologio e il gioco mostra il recupero con il mondo che si pulisce sotto gli occhi.
 
+- Sfida del giorno (`src/daily.ts`, `src/dailyBoard.ts`): 3 minuti in un'arena di 60×60 m generata dalla data di Roma
+  (piazzale, parco o spiaggia), uguale per tutti quel giorno. Attrezzo fisso (Kercher da gara, cestino 200 kg), isola
+  ecologica sul lato nord, tre rifiuti d'oro da +60 kg. Punti = kg scaricati + bonus combo + oro; il cestino a fine
+  tempo vale metà. Classifica per giorno sul server dei punteggi (gioco `trash-me-daily-AAAA-MM-GG`, conta il
+  migliore), nick del portale (`vg-player`), senza rete record locale e invio in coda. Scena a parte: il mondo resta
+  fermo e al ritorno i robot recuperano il tempo. Bottone sul titolo e nello shop.
+
 ## Comandi
 
 - `bun run dev` — build + http://localhost:5297 (il salvataggio online usa `bun ../../videogiochi/scores/server.ts` su :8790,
@@ -37,7 +44,8 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 
 Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?offline` niente server, `?give=1e6`,
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
-`?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
+`?at=x,z`, `?touch` pad del telefono, `?daily` dritti nella Sfida del giorno (`?daily=2026-12-01` un altro giorno,
+`?dailysec=20` partita corta che non va in classifica, `?daily&bot` autopilota), `?api=8799` server dei punteggi su un'altra porta (solo in locale), `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
 
 Prestazioni: i rifiuti sono InstancedMesh per tipo × 3 livelli di dettaglio (meshoptimizer all'avvio), riempite

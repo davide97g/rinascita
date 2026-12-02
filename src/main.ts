@@ -25,6 +25,7 @@ import * as F from './fun';
 import { createFx } from './fx';
 import { TOON } from './trashView';
 import { CMP_STEPS, comparisons, placeOf } from './compare';
+import { createDaily } from './daily';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -74,7 +75,8 @@ sun.shadow.normalBias = 0.04;
 const SUN_DIR = new THREE.Vector3(0.5, 0.75, 0.32).normalize();
 scene.add(hemi, sun, sun.target);
 const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
+const renderPass = new RenderPass(scene, camera); // la Sfida del giorno gli cambia scena e camera
+composer.addPass(renderPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.5, 0.92);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
@@ -255,6 +257,7 @@ addEventListener('keydown', (e) => {
     keySuck = true;
     e.preventDefault();
   }
+  if (daily.active) return void (k === 'm' && muteBtn()); // nella Sfida del giorno niente shop né Autista
   if (k === 'b' || k === 'tab') {
     e.preventDefault();
     toggleShop();
@@ -348,6 +351,31 @@ if (hasPad) {
 }
 $('shopBtn').addEventListener('click', () => toggleShop());
 const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
+
+// ---------- Sfida del giorno (src/daily.ts): arena a parte, il mondo resta fermo finché non torni ----------
+const daily = createDaily({
+  renderer, pass: renderPass, camera, cam, zoom: () => zoom, now: () => now, hasPad, low,
+  input: () => {
+    let ix = joy.x, iz = joy.y;
+    if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+    if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+    if (keys.has('d') || keys.has('arrowright')) ix += 1;
+    return { ix, iz, suck: hasPad ? padSuck : mouseSuck || keySuck, aim: !hasPad && (mouseSuck || keySuck) };
+  },
+  onEnter: () => {
+    closeShop();
+    $('title').hidden = true;
+    auto.st = null;
+  },
+  onExit: () => {
+    // i robot del mondo intanto hanno lavorato (tutte le zone, anche quella dove sei)
+    if (started) {
+      G.work(s, field, now - workAt, 1, abstractItem);
+      workAt = now;
+    } else $('title').hidden = false;
+  },
+});
 
 // ---------- volo dei rifiuti verso il bocchettone ----------
 type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number; free: boolean; dustT: number };
@@ -1966,6 +1994,12 @@ function frame(t: number) {
   last = t;
   if (q.has('freeze')) dt = 0;
   now += dt;
+  if (daily.active) {
+    // Sfida del giorno: si aggiorna e si disegna solo l'arena
+    daily.update(dt, t);
+    composer.render();
+    return;
+  }
   if (started) {
     s.play += dt;
     updateCombo(dt);
@@ -2176,6 +2210,8 @@ async function boot() {
   };
   play.onclick = go;
   if (q.has('play') || q.has('bot')) go();
+  daily.mount();
+  if (q.has('daily')) daily.open(true); // ?daily o ?daily=AAAA-MM-GG: dritti nella sfida
   setInterval(() => {
     s.pos = [P.x, P.z, P.h];
   }, 1000);
@@ -2185,5 +2221,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
+  get s() { return s; }, daily, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
 };

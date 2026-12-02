@@ -2,11 +2,14 @@
 // Il server tiene lo stato e i kg/s che fanno i robot a gioco chiuso; al ritorno dice quanto tempo è passato
 // col suo orologio. Senza rete (itch offline, server giù) si usa solo localStorage e l'orologio locale.
 export const GAME = 'trash-me';
-const API =
+const LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+// ?api=8799 (solo in locale, per i test): server dei punteggi su un'altra porta. Mai un host qualsiasi: l'id è segreto.
+const apiPort = LOCAL ? Number(new URLSearchParams(location.search).get('api')) : 0;
+export const API =
   location.hostname === 'videogiochi.davideghiotto.it'
     ? '/api'
-    : location.hostname === 'localhost' || location.hostname === '127.0.0.1'
-      ? 'http://localhost:8790/api' // bun ../../videogiochi/scores/server.ts
+    : LOCAL
+      ? `http://localhost:${apiPort > 0 && apiPort < 65536 ? apiPort : 8790}/api` // bun ../../videogiochi/scores/server.ts
       : 'https://videogiochi.davideghiotto.it/api';
 const KEY = 'vg-player';
 
