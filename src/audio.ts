@@ -1,4 +1,4 @@
-// Suoni e musica generati con Web Audio; brani opzionali in music/ (tema, notte, sfida) al posto del synth.
+// Suoni e musica generati con Web Audio; brani opzionali in music/ (tracks.json) al posto del synth.
 // Musica: "Tutto Pulito!", funk-pop da chiptune originale in Re maggiore a 112 BPM (vedi la sezione musica).
 // Il suono segue il mondo: nella discarica vento e ronzio di fabbrica e strumenti filtrati scuri;
 // man mano che la terra rinasce il filtro si apre, i campanelli si fanno avanti, arrivano uccellini e grilli.
@@ -25,7 +25,7 @@ try {
 } catch {}
 // curva percettiva: lo slider a metà suona "a metà", non quasi spento
 const curve = (x: number) => Math.max(0, Math.min(1, x)) ** 2;
-const SYNTH = 0.05, SFX = 0.6, AMB = 0.5, TRACK = 0.55;
+const SYNTH = 0.05, SFX = 0.6, AMB = 0.5, TRACK = 0.25; // TRACK: un master Suno (~-17 dB RMS) finisce poco sopra il synth, sotto gli effetti
 
 const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 let tOff = 0; // solo per il rendering offline degli effetti
@@ -42,7 +42,7 @@ export function initAudio() {
   buildGraph();
   startMusic();
   setLife(life);
-  loadTracks();
+  void loadTracks();
 }
 /** Bus, filtri, eco, rumori continui (vento, ronzio, risucchio) sul contesto corrente. */
 function buildGraph() {
@@ -181,57 +181,90 @@ export function setVolume(which: 'music' | 'sfx', v: number) {
 }
 export const getVolume = (which: 'music' | 'sfx') => vol[which];
 
-// ---------- brani (file in music/, fatti con Suno): tema, notte, sfida ----------
-// Se ci sono, sostituiscono la musica sintetizzata e si danno il cambio in dissolvenza secondo il momento:
-// "sfida" nella Sfida del giorno, "notte" di notte, "tema" il resto. Manca un file: per quel momento si usa il
-// tema, e se manca anche quello resta la musica sintetizzata. Il filtro si apre col mondo che rinasce, come il synth.
+// ---------- brani (music/tracks.json + file audio, fatti con Suno) ----------
+// Se ci sono, sostituiscono la musica sintetizzata. Ogni momento ("tema" di giorno, "notte", "sfida" nella Sfida del
+// giorno) ha un file con i punti di loop (l'intro suona una volta, poi gira il loop senza stacchi: AudioBuffer, preciso
+// al campione) oppure riusa il brano di un altro momento con velocità e filtro diversi ("from"): lo stesso nastro
+// rallentato e ovattato di notte, più svelto nella sfida. Fra due momenti sullo stesso nastro il cambio è una
+// scivolata di velocità; con nastri diversi una dissolvenza. Senza tracks.json resta il synth.
 export type Mood = 'tema' | 'notte' | 'sfida';
-const MOODS: Mood[] = ['tema', 'notte', 'sfida'];
-const tracks: Partial<Record<Mood, { el: HTMLAudioElement; g: GainNode }>> = {};
-let trackBus: GainNode | null = null, trackFilter: BiquadFilterNode | null = null;
-let mood: Mood = 'tema', playing: Mood | null = null;
-function loadTracks() {
-  if (!ctx || typeof Audio === 'undefined') return;
-  trackFilter = ctx.createBiquadFilter();
+type TrackDef = { file?: string; from?: Mood; loopStart?: number; loopEnd?: number; rate?: number; lowpass?: number; gain?: number };
+type Deck = { src: AudioBufferSourceNode; g: GainNode; buf: AudioBuffer };
+const buffers = new Map<string, AudioBuffer>();
+let defs: Partial<Record<Mood, TrackDef>> = {};
+let trackBus: GainNode | null = null, trackFilter: BiquadFilterNode | null = null, moodFilter: BiquadFilterNode | null = null;
+let mood: Mood = 'tema', playing: Mood | null = null, deck: Deck | null = null;
+async function loadTracks() {
+  if (!ctx) return;
+  try {
+    const r = await fetch('music/tracks.json', { cache: 'no-cache' });
+    if (!r.ok) return;
+    defs = await r.json();
+  } catch {
+    return; // niente brani: synth
+  }
+  trackFilter = ctx.createBiquadFilter(); // si apre col mondo che rinasce
   trackFilter.type = 'lowpass';
   trackFilter.frequency.value = 20000;
+  moodFilter = ctx.createBiquadFilter(); // notte: ovattato
+  moodFilter.type = 'lowpass';
+  moodFilter.frequency.value = 20000;
   trackBus = ctx.createGain();
   trackBus.gain.value = TRACK * curve(vol.music);
-  trackFilter.connect(trackBus).connect(master);
-  for (const m of MOODS) {
-    const el = new Audio();
-    el.loop = true;
-    el.preload = 'auto';
-    el.crossOrigin = 'anonymous';
-    el.addEventListener('canplaythrough', () => {
-      if (tracks[m] || !ctx) return;
-      const g = ctx.createGain();
-      g.gain.value = 0;
-      ctx.createMediaElementSource(el).connect(g).connect(trackFilter!);
-      tracks[m] = { el, g };
-      pickTrack();
-    }, { once: true });
-    el.addEventListener('error', () => {}, { once: true }); // file assente: va bene, c'è il resto
-    el.src = `music/${m}.mp3`;
-  }
+  moodFilter.connect(trackFilter).connect(trackBus).connect(master);
+  setLife(life);
+  const files = new Set(Object.values(defs).map((d) => d?.file).filter(Boolean) as string[]);
+  await Promise.all([...files].map(async (f) => {
+    try {
+      const data = await (await fetch('music/' + f)).arrayBuffer();
+      buffers.set(f, await ctx!.decodeAudioData(data));
+    } catch {}
+  }));
+  pickTrack(true);
 }
-const trackFor = (m: Mood): Mood | null => (tracks[m] ? m : tracks.tema ? 'tema' : null);
-function pickTrack() {
-  if (!ctx) return;
-  const want = trackFor(mood);
-  if (want === playing) return;
+/** Il brano di un momento: file, loop, velocità, filtro (seguendo "from"). */
+function resolve(m: Mood): (TrackDef & { buf: AudioBuffer }) | null {
+  let d = defs[m];
+  if (!d) return m === 'tema' ? null : resolve('tema');
+  const own = { rate: d.rate, lowpass: d.lowpass, gain: d.gain };
+  for (let i = 0; d?.from && i < 3; i++) d = { ...defs[d.from], ...own };
+  const buf = d?.file ? buffers.get(d.file) : undefined;
+  if (!buf) return m === 'tema' ? null : resolve('tema');
+  return { ...d, ...Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined)), buf };
+}
+function pickTrack(first = false) {
+  if (!ctx || !moodFilter) return;
+  const want = resolve(mood);
   const t = ctx.currentTime;
-  if (playing) {
-    const was = playing, old = tracks[was]!;
-    old.g.gain.setTargetAtTime(0, t, 0.6);
-    setTimeout(() => playing !== was && old.el.pause(), 3500); // a dissolvenza finita
+  const rate = want?.rate ?? 1;
+  moodFilter.frequency.setTargetAtTime(want?.lowpass ?? 20000, t, 1.2);
+  // stesso nastro: la velocità scivola (tranne la sfida, che riparte da capo)
+  if (want && deck && deck.buf === want.buf && mood !== 'sfida' && playing !== 'sfida') {
+    deck.src.playbackRate.setTargetAtTime(rate, t, 1.5);
+    deck.g.gain.setTargetAtTime(want.gain ?? 1, t, 1);
+    playing = mood;
+    return applyMusicGains(0.6);
   }
-  playing = want;
+  if (deck) {
+    const old = deck;
+    old.g.gain.setTargetAtTime(0, t, 0.5);
+    old.src.stop(t + 3);
+  }
+  deck = null;
+  playing = null;
   if (want) {
-    const cur = tracks[want]!;
-    if (want === 'sfida') cur.el.currentTime = 0; // la sfida riparte da capo a ogni tentativo
-    void cur.el.play().catch(() => {});
-    cur.g.gain.setTargetAtTime(1, t, 0.5);
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = want.buf;
+    src.loop = true;
+    src.loopStart = want.loopStart ?? 0;
+    src.loopEnd = want.loopEnd ?? want.buf.duration;
+    src.playbackRate.value = rate;
+    g.gain.value = 0;
+    g.gain.setTargetAtTime(want.gain ?? 1, t, first ? 0.2 : 0.5);
+    src.connect(g).connect(moodFilter);
+    src.start(t);
+    deck = { src, g, buf: want.buf };
+    playing = mood;
   }
   applyMusicGains(0.6);
 }

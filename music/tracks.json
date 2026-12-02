@@ -1,0 +1,5 @@
+{
+  "tema": { "file": "junkyard-groove.mp3", "loopStart": 23.034, "loopEnd": 103.0124 },
+  "notte": { "from": "tema", "rate": 0.84, "lowpass": 1500, "gain": 0.85 },
+  "sfida": { "from": "tema", "rate": 1.12 }
+}
