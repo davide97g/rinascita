@@ -47,6 +47,8 @@ Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?of
 `?at=x,z`, `?touch` pad del telefono, `?daily` dritti nella Sfida del giorno (`?daily=2026-12-01` un altro giorno,
 `?dailysec=20` partita corta che non va in classifica, `?daily&bot` autopilota), `?api=8799` server dei punteggi su un'altra porta (solo in locale), `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
+Giorno-notte e foto: `?time=0..1` blocca l'ora (0 alba, 0.33 mezzogiorno, 0.62 ora dorata, 0.68 tramonto,
+0.73 crepuscolo, 0.85 notte, 0.96 prima dell'alba), `?day=60` giorno di 60 s, `?reshoot` rifà le foto "prima".
 
 Prestazioni: i rifiuti sono InstancedMesh per tipo × 3 livelli di dettaglio (meshoptimizer all'avvio), riempite
 solo coi chunk inquadrati; robot, attrezzi e Bidino fondono le parti ferme (`src/models/optimize.ts`, scopre le parti
@@ -64,4 +66,7 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
+- `src/daynight.ts` giorno-notte (~22 min di gioco: tinge cielo, nebbia e luci senza sostituirli; stelle, luna,
+  lucciole, lampioni), `src/beforeAfter.ts` foto prima/dopo delle zone (IndexedDB) con la tendina,
+  `src/share.ts` bottone Condividi (foto con cartolina o clip di 6 s, Web Share o download)
 - `src/old/` la vecchia versione idle (riferimento)

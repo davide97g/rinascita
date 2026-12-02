@@ -10,6 +10,7 @@ import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, zoneAt, zoneDist, type I
 import * as G from './game';
 import { fmtKg, fmtTime } from './format';
 import { initAudio, isMuted, setDrive, setLife, setSuck, sfx, toggleMute } from './audio';
+import { setNight } from './audio';
 import { createTerrain, groundY } from './terrain';
 import { createTrashView, itemMatrix } from './trashView';
 import { createNature } from './nature';
@@ -26,6 +27,9 @@ import { createFx } from './fx';
 import { TOON } from './trashView';
 import { CMP_STEPS, comparisons, placeOf } from './compare';
 import { createDaily } from './daily';
+import { createDayNight } from './daynight';
+import { createBeforeAfter } from './beforeAfter';
+import { createShare } from './share';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -54,7 +58,7 @@ scene.fog = new THREE.Fog(SKY_HOR.clone(), 120, low ? 650 : 950);
       depthWrite: false,
       fog: false,
       uniforms: { top: { value: SKY_TOP }, hor: { value: SKY_HOR }, sun: { value: new THREE.Vector3(0.5, 0.55, 0.3).normalize() } },
-      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
+      vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix * vec4(position, 0.)).xyz); /* direzione nel mondo: la cupola segue la camera anche quando ruota */ gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
       fragmentShader: `uniform vec3 top, hor, sun; varying vec3 vD;
         void main(){ float h = clamp(vD.y, 0., 1.); vec3 c = mix(hor, top, pow(h, .55));
           float s = max(0., dot(normalize(vD), sun)); c += vec3(1., .9, .7) * (pow(s, 600.) * 3. + pow(s, 12.) * .25);
@@ -154,6 +158,8 @@ function nearestStation() {
   }
   return { st: best, d: bd };
 }
+// ciclo giorno-notte (src/daynight.ts): tinge cielo/nebbia/luci senza sostituirli, lucciole, lampioni
+const dn = createDayNight({ scene, camera, renderer, hemi, sun, sunDir: SUN_DIR, bloom, stations, homeLamp: new THREE.Vector3(-3.4, 0, 0.4), low, q });
 // freccia sopra Bidino verso l'isola più vicina, quando il cestino è quasi pieno
 const arrow = new THREE.Group();
 {
@@ -1781,6 +1787,7 @@ function renderShop(force: boolean) {
       (r.querySelector('i') as HTMLElement).style.width = (field.zonePct(i) * 100).toFixed(1) + '%';
       pane.appendChild(r);
     });
+    ba.mapRow(pane); // prima/dopo delle zone che li hanno
     note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
     if (s.total >= 50) {
       note(`Nel mondo vero, finora: ${comparisons(s.total / 1000).slice(0, 2).map((c) => c.charAt(0).toLowerCase() + c.slice(1)).join(', o ')}.`);
@@ -1800,6 +1807,7 @@ function renderShop(force: boolean) {
     reset.onclick = () => {
       if (reset.dataset.sure) {
         G.wipeLocal();
+        ba.shots.clear(); // le foto prima/dopo della partita vecchia (in archivio le sovrascrive la nuova)
         s = G.fresh();
         field.removed.fill(0);
         field.recount();
@@ -1959,6 +1967,7 @@ function checkZones() {
   const open = G.zonesOpen(field);
   while (knownOpen < open) {
     const z = ZONES[knownOpen];
+    void ba.zoneOpened(knownOpen); // prima/dopo: foto "prima" della zona nuova
     modal({ eyebrow: 'Nuova zona aperta', title: z.name, big: fmtKg(field.zoneKg0[knownOpen] - field.zoneKg[knownOpen]), text: `${z.blurb} Il recinto è giù: vai!`, ok: 'Andiamo' });
     sfx.reborn();
     knownOpen++;
@@ -2041,6 +2050,8 @@ function frame(t: number) {
   mark('view');
   nature.update(P.x, P.z, now);
   terrain.uniforms.uTime.value = now;
+  dn.update(dt, s.play, P.x, P.z, cleanAt, now); // giorno-notte
+  setNight(dn.state.night); // grilli e gufo
   mark('nature');
   if (started && now - hudAt > 0.15) {
     hudAt = now;
@@ -2058,6 +2069,7 @@ function frame(t: number) {
         const c = cellOf(x, z);
         return c >= 0 && field.cellZone[c] >= 0 && field.cellClean(c) >= 0.85;
       });
+      void ba.tick(); // prima/dopo: foto mancanti e confronto al 90%
     }
     setLife(Math.min(1, field.zonePct(Math.max(0, zoneAt(P.x, P.z))) * 1.1));
     if (gainAcc > 0 && now - gainAt > 0.3) {
@@ -2116,6 +2128,41 @@ function frame(t: number) {
     }
   }
 }
+
+// ---------- giorno-notte, prima/dopo, condividi (src/daynight.ts, src/beforeAfter.ts, src/share.ts) ----------
+function cleanAt(x: number, z: number) {
+  const c = cellOf(x, z);
+  return c >= 0 && field.cellZone[c] >= 0 && field.cellClean(c) >= 0.85;
+}
+const ba = createBeforeAfter({
+  renderer, camera, sun, sunDir: SUN_DIR, q,
+  render: () => composer.render(),
+  load: (x, z, c) => {
+    view.warm(x, z, c);
+    for (let i = 0; i < 80; i++) nature.update(x, z, now);
+  },
+  restore: () => {
+    view.warm(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7, camera);
+    for (let i = 0; i < 80; i++) nature.update(P.x, P.z, now);
+  },
+  light: (u) => (dn.apply(u ?? dn.state.game), u !== null && dn.hideFlies()),
+  size: (wh) => {
+    if (!wh) return resize();
+    renderer.setPixelRatio(1);
+    renderer.setSize(wh[0], wh[1], false);
+    composer.setPixelRatio(1);
+    composer.setSize(wh[0], wh[1]);
+  },
+  zonePct: (z) => field.zonePct(z),
+  zoneOpen: (z) => G.zoneOpen(field, z),
+  onOpen: () => void (mouseSuck = keySuck = false),
+});
+const share = createShare({
+  canvas, anchor: $('mute'),
+  render: () => composer.render(),
+  stats: () => ({ kg: fmtKg(s.total), world: fmtPct(field.cleanedKg() / field.total0), level: s.fun.level, title: F.title(s.fun.level), zone: ZONES[Math.max(0, zoneAt(P.x, P.z))].name }),
+  onOpen: () => void (mouseSuck = keySuck = false),
+});
 
 // ---------- avvio ----------
 async function boot() {
@@ -2221,5 +2268,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, daily, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
+  get s() { return s; }, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
 };
