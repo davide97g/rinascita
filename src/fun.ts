@@ -133,8 +133,13 @@ export const TROPHIES: Trophy[] = [
   { id: 'mondo100', name: 'Pianeta lucido', desc: 'Pulisci tutto il mondo.' },
   { id: 'album', name: 'Collezionista', desc: 'Trova tutti i tipi di rifiuto.' },
   { id: 'buconero', name: 'Dove finisce la roba?', desc: 'Compra il Buco Nero Tascabile.' },
+  // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
+  { id: 'evento1', name: 'Che sorpresa!', desc: 'Vivi il tuo primo evento a sorpresa.' },
+  { id: 'evento10', name: 'Imprevisti a domicilio', desc: 'Vivi 10 eventi a sorpresa.' },
+  { id: 'boss1', name: 'Ammazzagiganti', desc: 'Sconfiggi un boss di rifiuti.' },
+  { id: 'boss6', name: 'Re dei boss', desc: 'Sconfiggi tutti e sei i boss.' },
 ];
-export type TrophyCtx = { comboNow: number; bots: number; zonesOpen: number; worldPct: number; tools: string[] };
+export type TrophyCtx = { comboNow: number; bots: number; zonesOpen: number; worldPct: number; tools: string[]; events?: number; bosses?: number };
 /** Controlla i trofei: ritorna quelli appena vinti. */
 export function checkTrophies(f: Fun, c: TrophyCtx): Trophy[] {
   const n = (k: string) => f.counts[k] || 0;
@@ -166,6 +171,10 @@ export function checkTrophies(f: Fun, c: TrophyCtx): Trophy[] {
     mondo100: c.worldPct >= 0.999,
     album: TRASH.every((t) => n(t.id) > 0),
     buconero: c.tools.includes('buconero'),
+    evento1: (c.events ?? 0) >= 1,
+    evento10: (c.events ?? 0) >= 10,
+    boss1: (c.bosses ?? 0) >= 1,
+    boss6: (c.bosses ?? 0) >= 6,
   };
   const won: Trophy[] = [];
   for (const t of TROPHIES) if (ok[t.id] && !f.trophies.includes(t.id)) {

@@ -24,6 +24,7 @@ import { buildHome, buildFence, buildStation } from './props';
 import * as F from './fun';
 import { createFx } from './fx';
 import { TOON } from './trashView';
+import { camAim, createSurprises } from './events'; // eventi a sorpresa e boss di zona
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -766,7 +767,7 @@ function sideNote(label: string, name: string, desc: string, icon = '★', cls =
 function trophies() {
   const won = F.checkTrophies(s.fun, {
     comboNow: combo, bots: BOTS.reduce((a, b) => a + G.botCount(s, b.id), 0), zonesOpen: G.zonesOpen(field),
-    worldPct: field.cleanedKg() / field.total0, tools: s.tools,
+    worldPct: field.cleanedKg() / field.total0, tools: s.tools, events: s.surprise.events, bosses: s.surprise.bossDone.length,
   });
   for (const t of won) {
     sideNote('Trofeo sbloccato', t.name, t.desc, '🏆', 'gold');
@@ -1279,7 +1280,7 @@ function floatAt(x: number, z: number, text: string, big: boolean) {
 function updateCamera(dt: number) {
   const g = G.gear(s);
   const base = (toolModel?.mount === 'ride' ? 9 : 5.5) + g.radius * 0.7;
-  const dist = base * zoom * (1 + cam.lift * 6);
+  const dist = base * zoom * (1 + cam.lift * 6) * (1 + camAim.back); // camAim: inquadra il boss (src/events.ts)
   // senza toccare la camera per un po', si rimette dietro a Bidino quando cammina
   if (now - cam.dragAt > 1.5 && P.speed > 1 && !(mouseSuck || keySuck)) {
     const behind = P.h + Math.PI;
@@ -1287,7 +1288,7 @@ function updateCamera(dt: number) {
     d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.yaw += d * Math.min(1, dt * 0.8);
   }
-  const pitch = cam.pitch + cam.lift * (1.2 - cam.pitch);
+  const pitch = Math.max(0.06, cam.pitch + cam.lift * (1.2 - cam.pitch) - camAim.tilt);
   cam.target.lerp(_v.set(P.x, groundY(P.x, P.z) + 1.1 + g.radius * 0.08, P.z), Math.min(1, dt * 10));
   const cp = Math.cos(pitch);
   camera.position.set(cam.target.x + Math.sin(cam.yaw) * cp * dist, cam.target.y + Math.sin(pitch) * dist, cam.target.z + Math.cos(cam.yaw) * cp * dist);
@@ -1910,6 +1911,45 @@ function checkZones() {
   syncFence();
 }
 
+// ---------- eventi a sorpresa e boss (src/events.ts, src/boss.ts): main presta solo questi agganci ----------
+const surprise = createSurprises({
+  scene, field, fx, P,
+  st: () => s,
+  gear: () => {
+    const g = G.gear(s);
+    if (frenzy > 0) (g.radius *= 1.5), (g.flow *= 2), (g.pull *= 2);
+    return g;
+  },
+  sucking,
+  nozzle: () => (toolModel ? toolModel.nozzle.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(P.x, groundY(P.x, P.z) + 1, P.z)),
+  toast, banner, bigCard, sideNote, floatAt, dust, clods,
+  coinFly: (at, n) => {
+    const v = at.clone().project(camera), r = canvas.getBoundingClientRect();
+    coinFly({ x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height }, n);
+  },
+  credit: (c) => {
+    s.kg += c;
+    F.addXp(s.fun, c * 0.3) && levelUp();
+  },
+  kick: (k, f) => {
+    shake = Math.min(1, shake + k);
+    fov = Math.min(14, fov + f);
+  },
+  hop: () => (hop = 1),
+  pullItem: (it) => {
+    const g = G.gear(s);
+    let mk = 0;
+    for (const f of flyers) if (f.by === 'me') mk += f.kg;
+    const kg = TRASH[it.kind].kg;
+    if (TRASH[it.kind].tier > g.tier || s.bin + mk + kg > g.bin || !toolModel) return false;
+    const nz = toolModel.nozzle;
+    launch(it, 'me', () => nz.getWorldPosition(new THREE.Vector3()), g.pull * 3, 20, g.tier);
+    return true;
+  },
+  paused: () => !$('shop').hidden || !$('modal').hidden || !$('away').hidden,
+  save: () => void save(),
+});
+
 // ---------- ciclo ----------
 let funAt = 0;
 let started = false, last = performance.now(), hudAt = 0, saveAt = 0, pushAt = 0, workAt = 0, dirtyAt = 0, robotSyncAt = 0;
@@ -1944,6 +1984,7 @@ function frame(t: number) {
     setDrive(frenzy > 0 ? 1 : Math.min(0.85, combo / 70), dt);
     mark('pre');
     updatePlayer(dt);
+    surprise.update(dt); // eventi a sorpresa e boss
     mark('player');
     updateRobots(dt);
     mark('robots');
@@ -2156,5 +2197,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
+  get s() { return s; }, field, P, G, cam, save, flyers, surprise, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
 };

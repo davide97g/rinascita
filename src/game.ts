@@ -25,7 +25,11 @@ export type State = {
   started: number;
   saved: number; // ms dell'ultimo salvataggio (orologio locale)
   play: number; // secondi giocati
+  surprise: Surprise; // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
 };
+/** Eventi a sorpresa e boss di zona: contatori e boss sconfitti, vita e posto dei boss apparsi. */
+export type Surprise = { events: number; kinds: Record<string, number>; bossDone: number[]; bossHp: Record<number, number>; bossAt: Record<number, [number, number]> };
+export const freshSurprise = (): Surprise => ({ events: 0, kinds: {}, bossDone: [], bossHp: {}, bossAt: {} });
 
 const KEY = 'trashme-save-v2';
 
@@ -34,6 +38,7 @@ export function fresh(): State {
   return {
     v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], char: 'bidino', chars: ['bidino'], zoneSel: 0,
     pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
+    surprise: freshSurprise(),
   };
 }
 
@@ -45,6 +50,7 @@ export function loadLocal(): State | null {
       if (s && s.v === 2) {
         const st = Object.assign(fresh(), s);
         st.fun = Object.assign(freshFun(), s.fun || {});
+        st.surprise = Object.assign(freshSurprise(), s.surprise || {});
         return st;
       }
     }
@@ -127,7 +133,9 @@ export function buyPerk(s: State, id: string) {
 }
 
 // ---------- soldi ----------
-export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1);
+/** Moltiplicatore temporaneo dei crediti: l'evento «Ora di punta» (src/events.ts) lo porta a 2. */
+export const boost = { credits: 1 };
+export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1) * boost.credits;
 /** Rifiuto arrivato nel cestino di Bidino: conta per la pulizia, i crediti arrivano allo scarico. */
 export function stash(s: State, kg: number) {
   s.total += kg;

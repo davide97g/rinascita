@@ -21,6 +21,14 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   (ogni 1-2 min, fascio dorato, 60 s per prenderli), 27 trofei, album dei 28 rifiuti con stelle, traguardi ogni 10%
   di zona. Animazioni: coriandoli, vortice del risucchio, balle allo scarico, monete che volano ai crediti, mucchio
   di rifiuti sopra Bidino, farfalle e uccelli dove è pulito, salto di Bidino e FOV a ogni colpo grosso.
+- Eventi a sorpresa (`src/events.ts`): dopo il 2° attrezzo o 5 minuti, ogni 3,5-5 minuti di gioco attivo uno tra
+  Pioggia d'oro (rifiuti d'oro dal cielo), Scarico abusivo (un camion scarica una montagna di sacchi e scatole da
+  aspirare), Ora di punta (crediti ×2 per 45 s) e Tromba d'aria (un vortice ti butta i rifiuti nel bocchettone).
+  Valgono ~35-40 s del guadagno recente: +10-15% in una sessione. Chip col timer in basso.
+- Boss di zona (`src/boss.ts`, modelli `src/models/bosses.ts`): al 30% di ogni zona compare il suo boss fatto di
+  rifiuti (Il Materassone, Re dei Sacchi, Frigo-Kong, Il Ciclope di copertoni, Montagna di Moca Mola, La Balena di
+  plastica). Si aspira a pezzi con un attrezzo di forza almeno pari, barra della vita in basso, premio grosso e trofeo.
+  Ignorarlo non blocca niente; vita e posto restano nel salvataggio (`s.surprise`).
 - Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
@@ -39,6 +47,10 @@ Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?of
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
 `?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
+Eventi e boss: `?event=pioggia|scarico|punta|tromba` (parte dopo 2 s di gioco attivo), `?evfast` (uno ogni 30 s),
+`?evnear` (tutto vicino), `?boss=0..5` (boss di prova davanti a Bidino, non salvato), `?bosshp=0.2`, `?bossd=8`
+(distanza), `?sdebug` (stato in chiaro); in console `tm.surprise.start('pioggia')`, `tm.surprise.boss.spawn(3)`.
+Anteprima dei boss: `tools/preview-boss.html?b=0..5` o `?all` (build in `tools/preview-boss.ts`).
 
 Prestazioni: i rifiuti sono InstancedMesh per tipo × 3 livelli di dettaglio (meshoptimizer all'avvio), riempite
 solo coi chunk inquadrati; robot, attrezzi e Bidino fondono le parti ferme (`src/models/optimize.ts`, scopre le parti
