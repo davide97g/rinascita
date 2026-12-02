@@ -9,6 +9,8 @@ Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespu
 - Cestino: quello che aspiri va nel cestino di Bidino (capienza per attrezzo + potenziamento "Cestino più grande").
   Pieno = non aspira più: si scarica nell'anello di un'isola ecologica (rifugio + ~55 sparse a metà di ogni anello, faro
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
+  Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
+  all'isola più vicina e scarica; muoversi a mano lo interrompe.
 - Feeling della raccolta: ogni rifiuto ha un materiale (metallo, plastica, vetro, carta, morbido, gomma,
   elettronica) col suo suono; i pezzi resistono (si inclinano, tremano, si stirano) e si strappano da terra con zolle
   e polvere; la combo suona note che salgono sull'accordo della musica, e la musica aggiunge charleston, cassa,

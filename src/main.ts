@@ -239,6 +239,7 @@ addEventListener('keydown', (e) => {
     toggleShop();
   }
   if (k === 'escape') closeShop();
+  if (k === 'e' && !e.repeat) autoUnload(true);
   if (k === 'm') muteBtn();
 });
 addEventListener('keyup', (e) => {
@@ -321,6 +322,7 @@ if (hasPad) {
     sb.setAttribute('aria-pressed', String(padSuck));
   });
   $('shopBtnM').addEventListener('click', () => toggleShop());
+  $('goBtnM').addEventListener('click', () => autoUnload(true));
   resize();
 }
 $('shopBtn').addEventListener('click', () => toggleShop());
@@ -1053,6 +1055,12 @@ function updatePlayer(dt: number) {
   if (keys.has('d') || keys.has('arrowright')) ix += 1;
   ix += joy.x;
   iz += joy.y;
+  if (auto.st) {
+    if (ix || iz) {
+      auto.st = null;
+      toast('Guida a mano');
+    } else [ix, iz] = autoInput(dt);
+  }
   if (bot.on) [ix, iz] = bot.input();
   const il = Math.hypot(ix, iz);
   if (il > 1) {
@@ -1062,7 +1070,7 @@ function updatePlayer(dt: number) {
   // relativo alla camera
   const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
   const mx = ix * cy + iz * sy, mz = -ix * sy + iz * cy;
-  const sp = g.speed * (sucking() ? 0.8 : 1);
+  const sp = g.speed * (auto.st ? 1.5 : sucking() ? 0.8 : 1);
   P.vx += (mx * sp - P.vx) * Math.min(1, dt * 8);
   P.vz += (mz * sp - P.vz) * Math.min(1, dt * 8);
   let nx = P.x + P.vx * dt, nz = P.z + P.vz * dt;
@@ -1293,6 +1301,59 @@ function updateCamera(dt: number) {
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 250);
 }
 
+// ---------- Autista (bonus, tasto E): naviga all'isola ecologica più vicina e scarica ----------
+const auto = { st: null as (typeof stations)[number] | null, checkAt: 0, lastD: 0, side: 0, sideT: 0 };
+function autoUnload(fromKey: boolean) {
+  if (!started) return;
+  if (!G.hasPerk(s, 'autista')) {
+    if (fromKey) toast(`Bonus «Autista»: ${fmtKg(PERKS.find((p) => p.id === 'autista')!.cost)} nello shop`);
+    return;
+  }
+  if (auto.st) {
+    auto.st = null;
+    toast('Guida a mano');
+    return;
+  }
+  if (s.bin <= 0) return toast('Il cestino è vuoto'), undefined;
+  const { st, d } = nearestStation();
+  auto.st = st;
+  auto.checkAt = now;
+  auto.lastD = d;
+  auto.side = 0;
+  sfx.tab();
+  toast(`Vado a scaricare: ${Math.round(d)} m`);
+}
+/** Input (in coordinate camera) verso l'isola; se non si avvicina, scarta di lato per un po'. */
+function autoInput(dt: number): [number, number] {
+  const st = auto.st!;
+  const dx = st.x - P.x, dz = st.z - P.z, d = Math.hypot(dx, dz) || 1;
+  if (d < STATION_R * 0.55) {
+    // dentro l'anello: aspetta che lo scarico finisca
+    if (s.bin <= 0 && !unloading) auto.st = null;
+    return [0, 0];
+  }
+  if (now - auto.checkAt > 0.8) {
+    if (auto.lastD - d < 0.6 && auto.sideT <= 0) {
+      auto.side = Math.random() < 0.5 ? -1 : 1;
+      auto.sideT = 1.2;
+    }
+    auto.lastD = d;
+    auto.checkAt = now;
+  }
+  let wx = dx / d, wz = dz / d;
+  if (auto.sideT > 0) {
+    auto.sideT -= dt;
+    wx += -dz / d * auto.side * 1.2;
+    wz += dx / d * auto.side * 1.2;
+  }
+  const l = Math.hypot(wx, wz) || 1;
+  wx /= l;
+  wz /= l;
+  const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  return [wx * cy - wz * sy, wx * sy + wz * cy];
+}
+$('binChip').addEventListener('click', () => autoUnload(false));
+
 // ---------- autopilota per test e video (?bot) ----------
 const bot = {
   on: q.has('bot'),
@@ -1414,6 +1475,13 @@ function hud() {
   $('binKg').textContent = `${fmtKg(s.bin)} / ${fmtKg(cap)}`;
   $('binChip').classList.toggle('full', bk >= 0.98);
   $('binChip').classList.toggle('warn', bk >= 0.85 && bk < 0.98);
+  const autista = G.hasPerk(s, 'autista');
+  $('binKey').hidden = !autista || hasPad;
+  $('binChip').classList.toggle('can', autista);
+  $('binChip').classList.toggle('go', !!auto.st);
+  $('goBtnM').hidden = !autista;
+  $('goBtnM').classList.toggle('on', !!auto.st);
+  $('goBtnM').textContent = auto.st ? 'Stop' : 'Scarica';
   const ar = G.autoRate(s, field);
   $('rate').textContent = ar > 0 ? `robot +${fmtKg(ar)}/s` : '';
   $('shopBtn').classList.toggle('dot', affordable());

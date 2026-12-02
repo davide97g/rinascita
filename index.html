@@ -145,6 +145,12 @@
       .suck { justify-self: end; width: 118px; height: 118px; border-radius: 50%; background: var(--paper); border: 4px solid var(--line); box-shadow: 0 5px 0 var(--line); font-family: var(--head); font-size: 19px; touch-action: none; }
       .suck[aria-pressed="true"] { background: var(--green); color: #fff; text-shadow: 0 2px 0 #1f2430; }
       .pad .shop-m { font-size: 16px; padding: 10px 14px; }
+      .pad .mid { display: grid; gap: 8px; justify-items: center; }
+      .pad .go-m { background: var(--green); color: #fff; text-shadow: 0 2px 0 #1f2430; font-size: 14px; padding: 8px 12px; }
+      .pad .go-m.on, .bin.go { outline: 3px solid var(--green); outline-offset: 2px; }
+      .bin.can { cursor: pointer; }
+      .bin .ekey { letter-spacing: 0; text-transform: none; color: var(--green); margin-left: 4px; }
+      .bin .ekey kbd { background: var(--green); color: #fff; border-radius: 4px; padding: 0 4px; font: 900 9px var(--body); }
 
       /* shop */
       .shop { position: fixed; z-index: 9; inset: 0; background: #1f243088; display: grid; place-items: center; padding: calc(12px + env(safe-area-inset-top, 0px)) var(--side-r) calc(12px + env(safe-area-inset-bottom, 0px)) var(--side); }
@@ -264,7 +270,7 @@
           <div class="rate" id="rate"></div>
         </div>
         <div class="chip bin" id="binChip">
-          <div class="lbl">Cestino</div>
+          <div class="lbl">Cestino <span class="ekey" id="binKey" hidden><kbd>E</kbd> scarica</span></div>
           <div class="bar"><i id="binBar"></i></div>
           <div class="bk" id="binKg">0 / 0 kg</div>
         </div>
@@ -280,7 +286,10 @@
 
     <div class="pad" id="pad" hidden>
       <div class="joy" id="joy"><i id="knob"></i></div>
-      <button class="big-btn shop-m" id="shopBtnM">Shop</button>
+      <div class="mid">
+        <button class="big-btn shop-m" id="shopBtnM">Shop</button>
+        <button class="big-btn shop-m go-m" id="goBtnM" hidden>Scarica</button>
+      </div>
       <button class="suck" id="suckBtn" aria-pressed="false">ASPIRA</button>
     </div>
 

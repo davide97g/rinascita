@@ -132,6 +132,7 @@ export const OFFLINE_CAP = 7 * 86400;
 /** Bonus fissi. */
 export type Perk = { id: string; name: string; desc: string; cost: number; needZone: number };
 export const PERKS: Perk[] = [
+  { id: 'autista', name: 'Autista (tasto E)', desc: 'Premi E (o tocca il cestino): Bidino guida da solo, di corsa, fino all’isola ecologica più vicina e scarica.', cost: 2500, needZone: 0 },
   { id: 'calamita', name: 'Calamita', desc: 'Lattine e roba di ferro volano da più lontano (+30% portata).', cost: 40, needZone: 1 },
   { id: 'notte', name: 'Turni di notte', desc: 'A gioco chiuso i robot lavorano al 100% invece del 60%.', cost: 2000, needZone: 2 },
   { id: 'riciclo', name: 'Centro di riciclo', desc: 'Ogni kg raccolto ne vale 1,5 nello shop.', cost: 8000, needZone: 2 },
