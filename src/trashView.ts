@@ -6,17 +6,18 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { TRASH } from './data';
-import { BIG_BASE, CELL, HALF, LAT, N, NL, SLOTS, hash, type Field, type Item } from './field';
+import { BIG_BASE, CELL, HALF, LAT, N, NL, hash, type Field, type Item } from './field';
 import { groundNormal, groundY } from './terrain';
 import { trashGeometry, trashMaterial } from './models/trash';
 
 type Group = { tiers: number[]; chunk: number; radius: number; big: boolean };
 const GROUPS: Group[] = [
+  { tiers: [0], chunk: 8, radius: 36, big: false }, // minuzie: si vedono solo da vicino
   { tiers: [1, 2], chunk: 8, radius: 62, big: false }, // chunk in celle (8 celle = 32 m)
   { tiers: [3, 4], chunk: 16, radius: 170, big: false },
   { tiers: [5, 6], chunk: 4, radius: 380, big: true }, // chunk in punti del reticolo (4 = 64 m)
 ];
-const CAP = (kind: number) => [0, 9000, 6000, 5000, 3000, 900, 400][TRASH[kind].tier];
+const CAP = (kind: number) => [2400, 9000, 6000, 5000, 3000, 900, 400][TRASH[kind].tier];
 /** Distanze di passaggio fra i livelli di dettaglio: crescono con la taglia del rifiuto. */
 const LOD_D = (kind: number) => {
   const d0 = 6 + TRASH[kind].size * 20;
@@ -28,7 +29,7 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Qua
 const _n = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), _e = new THREE.Euler();
 
 /** Rifiuti piccoli ingranditi da cartone animato: si leggono anche dalla camera alta. */
-export const TOON = [1, 2.1, 1.7, 1.35, 1.1, 1, 1];
+export const TOON = [2.8, 2.1, 1.7, 1.35, 1.1, 1, 1];
 
 /** Matrice di un rifiuto appoggiato al terreno (inclinato sul pendio, yaw e tilt dall'hash). */
 export function itemMatrix(it: Item, out = new THREE.Matrix4()) {
@@ -134,14 +135,13 @@ export function createTrashView(field: Field, low: boolean) {
     } else {
       for (let j = cj * g.chunk; j < (cj + 1) * g.chunk; j++)
         for (let i = ci * g.chunk; i < (ci + 1) * g.chunk; i++) {
-          const c = j * N + i, n = field.cellCount[c];
-          for (let s = 0; s < n; s++) {
-            const id = c * SLOTS + s;
-            if (field.isRemoved(id)) continue;
+          // slot normali + minuzie della cella
+          field.cellIds(j * N + i, (id) => {
+            if (field.isRemoved(id)) return;
             field.item(id, it);
-            if (!g.tiers.includes(TRASH[it.kind].tier)) continue;
+            if (!g.tiers.includes(TRASH[it.kind].tier)) return;
             items.push([it.kind, id]);
-          }
+          });
         }
     }
     const cx = (ci + 0.5) * size - HALF, cz = (cj + 0.5) * size - HALF;

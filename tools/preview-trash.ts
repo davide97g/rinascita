@@ -122,7 +122,7 @@ if (sheet !== null) {
   hud.textContent = `${kind?.name ?? one} · ${m.geometry.attributes.position.count / 3} tris`;
 } else {
   // griglia per tier: una riga per tier, ogni rifiuto distanziato col suo raggio, righe centrate in x
-  const tiers = q.get('tier') ? q.get('tier')!.split(',').map(Number) : [1, 2, 3, 4, 5, 6];
+  const tiers = q.get('tier') ? q.get('tier')!.split(',').map(Number) : [0, 1, 2, 3, 4, 5, 6];
   const rad = (id: string) => trashGeometry(id).boundingSphere!.radius;
   let z = 0, prevR = 0, maxX = 0;
   for (const t of tiers) {

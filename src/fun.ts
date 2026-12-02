@@ -58,7 +58,8 @@ type Ctx = { tier: number; zonesOpen: number; zonePct: (z: number) => number; bi
 const fmtN = (n: number) => n.toLocaleString('it-IT');
 export function newMission(f: Fun, c: Ctx): Mission {
   const r = c.rnd;
-  const reward = Math.max(4, Math.round(c.bin * (0.6 + r() * 0.6)));
+  // con la Bocchetta (cestino da pochi grammi) i premi restano piccoli, se no saltano l'apertura
+  const reward = c.bin < 3 ? Math.round(c.bin * (0.15 + r() * 0.15) * 100) / 100 : Math.max(4, Math.round(c.bin * (0.6 + r() * 0.6)));
   const id = 'm' + ++f.seq;
   const pool: (() => Mission | null)[] = [
     () => {
@@ -66,10 +67,11 @@ export function newMission(f: Fun, c: Ctx): Mission {
       const ks = TRASH.filter((t) => t.tier <= c.tier && t.w[z] > 0);
       if (!ks.length) return null;
       const k = ks[Math.floor(r() * ks.length)];
-      const n = Math.max(3, Math.round([0, 40, 25, 12, 5, 3, 2][k.tier] * (0.7 + r() * 0.8)));
+      const n = Math.max(3, Math.round([60, 40, 25, 12, 5, 3, 2][k.tier] * (0.7 + r() * 0.8)));
       return { id, kind: 'kind', ref: k.id, target: n, got: 0, reward, text: `Aspira ${fmtN(n)} × ${k.name}` };
     },
     () => {
+      if (c.bin < 1) return null; // con le minuzie una missione a kg non ha senso
       const kg = Math.max(2, Math.round(c.bin * (1.5 + r() * 2)));
       return { id, kind: 'kg', target: kg, got: 0, reward, text: `Raccogli ${fmtN(kg)} kg` };
     },
@@ -177,13 +179,12 @@ export function checkTrophies(f: Fun, c: TrophyCtx): Trophy[] {
 
 /** Stelle dell'album per un tipo: 10, 100, 1000 pezzi (i colossi: 1, 10, 50). */
 export function stars(kind: string, count: number) {
-  const t = TRASH.find((x) => x.id === kind)!;
-  const steps = t.tier >= 5 ? [1, 10, 50] : t.tier >= 4 ? [3, 30, 200] : [10, 100, 1000];
+  const steps = STAR_STEPS(kind);
   return steps.filter((s) => count >= s).length;
 }
 export const STAR_STEPS = (kind: string) => {
   const t = TRASH.find((x) => x.id === kind)!;
-  return t.tier >= 5 ? [1, 10, 50] : t.tier >= 4 ? [3, 30, 200] : [10, 100, 1000];
+  return t.tier >= 5 ? [1, 10, 50] : t.tier >= 4 ? [3, 30, 200] : t.tier === 0 ? [10, 100, 500] : [10, 100, 1000];
 };
 
 export { BOTS, TOOLS };

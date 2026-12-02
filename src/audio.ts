@@ -241,7 +241,7 @@ function boing(f0: number, t: number, vol: number) {
   o.start(t);
   o.stop(t + 0.3);
 }
-const PITCH = [1, 1, 0.8, 0.62, 0.45, 0.32, 0.24];
+const PITCH = [1.35, 1, 0.8, 0.62, 0.45, 0.32, 0.24]; // [0] minuzie: più acute e leggere
 /** Il suono di un materiale che sbatte nel bocchettone. */
 function hitMat(mat: string, tier: number, t: number, v = 1) {
   const p = PITCH[tier] * (0.9 + Math.random() * 0.2), big = tier >= 4;
@@ -371,7 +371,7 @@ export const sfx = {
     const t = t0();
     if (t - popAt < 0.022 && tier < 3) return;
     popAt = t;
-    hitMat(mat, tier, t);
+    hitMat(mat, tier, t, tier === 0 ? 0.6 : 1); // le minuzie fanno solo un ticchettio
     if (combo >= 3 && t - chimeAt > 0.06) {
       chimeAt = t;
       const tones = CHORDS[chord].tones, i = Math.min(combo - 3, 17);
@@ -417,7 +417,7 @@ export const sfx = {
     popN = t - popAt < 0.4 ? popN + 1 : 0;
     popAt = t;
     const climb = Math.min(12, popN) * 0.03; // in serie salgono di tono: soddisfazione
-    const p = (1 + climb) * (0.92 + Math.random() * 0.16) * [1, 1.4, 1.15, 0.85, 0.6, 0.42, 0.32][tier];
+    const p = (1 + climb) * (0.92 + Math.random() * 0.16) * [1.6, 1.4, 1.15, 0.85, 0.6, 0.42, 0.32][tier];
     blip(900 * p, 420 * p, t, 0.06, 0.11, 'sine');
     blip(1500 * p, 1900 * p, t + 0.01, 0.04, 0.035, 'triangle');
     rustle(t, 0.05, 0.03 + tier * 0.012, 2600 * p);

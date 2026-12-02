@@ -1,7 +1,7 @@
 // Trash-Me: contenuti ed economia. Quantità in kg; i kg raccolti sono anche la moneta dello shop.
 
-/** Forza minima per aspirare un rifiuto: 1 lattine … 6 container. */
-export type Tier = 1 | 2 | 3 | 4 | 5 | 6;
+/** Forza minima per aspirare un rifiuto: 0 polvere e briciole, 1 lattine … 6 container. */
+export type Tier = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export type TrashKind = {
   id: string;
@@ -15,6 +15,7 @@ export type TrashKind = {
 /** Materiale di un rifiuto: decide il suono quando si stacca e quando entra nel bocchettone. */
 export type Mat = 'metal' | 'plastic' | 'crinkle' | 'glass' | 'paper' | 'soft' | 'rubber' | 'tech';
 export const MAT: Record<string, Mat> = {
+  polvere: 'soft', briciole: 'crinkle', mozzicone: 'paper', tappo: 'metal', caramella: 'crinkle', foglia: 'paper', cicca: 'rubber',
   lattina: 'metal', lattina2: 'metal', bottiglia: 'plastic', bottiglia2: 'plastic', patatine: 'crinkle', bicchiere: 'plastic',
   pizza: 'paper', prongles: 'paper', nutolla: 'glass', pacco: 'paper', sacco: 'soft', scarpa: 'soft',
   gomma: 'rubber', cassa: 'glass', sedia: 'plastic', microonde: 'tech', cono: 'plastic', monopattino: 'metal',
@@ -28,6 +29,14 @@ export const MAT: Record<string, Mat> = {
 
 // Marchi finti (parodie): il nome sull'etichetta del modello. Mai loghi veri.
 export const TRASH: TrashKind[] = [
+  // tier 0: minuzie del cortile (strato a parte in field.ts, w = peso fra le minuzie per zona; oltre la discarica non ce ne sono)
+  { id: 'polvere', name: 'Batuffolo di polvere', tier: 0, kg: 0.003, size: 0.05, w: [10, 6, 0, 0, 0, 0] },
+  { id: 'briciole', name: 'Briciole di cracker', tier: 0, kg: 0.002, size: 0.05, w: [8, 4, 0, 0, 0, 0] },
+  { id: 'mozzicone', name: 'Mozzicone', tier: 0, kg: 0.002, size: 0.04, w: [7, 9, 0, 0, 0, 0] },
+  { id: 'tappo', name: 'Tappo a corona', tier: 0, kg: 0.004, size: 0.03, w: [6, 7, 0, 0, 0, 0] },
+  { id: 'caramella', name: 'Carta di caramella', tier: 0, kg: 0.002, size: 0.04, w: [6, 5, 0, 0, 0, 0] },
+  { id: 'foglia', name: 'Foglia secca', tier: 0, kg: 0.003, size: 0.05, w: [9, 5, 0, 0, 0, 0] },
+  { id: 'cicca', name: 'Gomma da masticare', tier: 0, kg: 0.002, size: 0.025, w: [4, 4, 0, 0, 0, 0] },
   // tier 1: minuzie
   { id: 'lattina', name: 'Lattina Moca Mola', tier: 1, kg: 0.02, size: 0.12, w: [10, 8, 6, 5, 4, 3] },
   { id: 'lattina2', name: 'Lattina Red Bue', tier: 1, kg: 0.02, size: 0.12, w: [6, 6, 5, 4, 3, 3] },
@@ -100,8 +109,10 @@ export type Tool = { id: string; name: string; desc: string; cost: number; tier:
 // radius = portata del risucchio (m), flow = rifiuti in volo insieme, pull = kg al secondo che riesce a staccare
 // (un frigo da 60 kg con pull 30 arriva in ~2 s), speed = velocità di Bidino (m/s), bin = capienza del cestino (kg).
 export const TOOLS: Tool[] = [
-  { id: 'mani', name: 'Pinza', desc: 'Le mani a pinza di Bidino. Una cosa alla volta.', cost: 0, tier: 1, radius: 1.6, flow: 2, pull: 0.3, speed: 5, bin: 3 },
-  { id: 'dysan', name: 'Dysan V-Mini', desc: 'Aspirabriciole a ciclone. Lattine e bottiglie spariscono.', cost: 6, tier: 2, radius: 2.6, flow: 4, pull: 1.5, speed: 5.5, bin: 12 },
+  // apertura: la bocchetta prende solo le minuzie (forza 0), piano; la Pinza è il primo acquisto (~1 min)
+  { id: 'bocchetta', name: 'Bocchetta', desc: 'Il beccuccio di serie di Bidino: polvere, briciole, mozziconi. Poco alla volta.', cost: 0, tier: 0, radius: 0.9, flow: 2, pull: 0.1, speed: 4, bin: 0.35 },
+  { id: 'mani', name: 'Pinza', desc: 'Le mani a pinza di Bidino: lattine, bottiglie e buste di patatine.', cost: 0.35, tier: 1, radius: 1.6, flow: 3, pull: 0.3, speed: 5, bin: 3 },
+  { id: 'dysan', name: 'Dysan V-Mini', desc: 'Aspirabriciole a ciclone. Lattine e bottiglie spariscono.', cost: 5, tier: 2, radius: 2.6, flow: 4, pull: 1.5, speed: 5.5, bin: 12 },
   { id: 'spiritello', name: 'Spiritello VK', desc: 'Il traino di casa, col sacco. Divora sacchi e scatole.', cost: 150, tier: 3, radius: 4, flow: 7, pull: 8, speed: 6, bin: 60 },
   { id: 'kercher', name: 'Kercher NT Pro', desc: 'Bidone industriale a zaino: anche frigoriferi e divani.', cost: 4000, tier: 4, radius: 6, flow: 10, pull: 40, speed: 7, bin: 400 },
   { id: 'spazzatrice', name: 'Spazzatrice Duletti', desc: 'Bidino guida la spazzatrice comunale. Si porta via le auto.', cost: 150000, tier: 5, radius: 10, flow: 16, pull: 160, speed: 11, bin: 4000 },

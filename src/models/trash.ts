@@ -2914,8 +2914,142 @@ function mEscavatore(): G {
   return finish(T(parts, { r: [0.02, 0, -0.03] }), 690, { dirt: 0.35, ao: 0.3, tint: 0x5a4630 });
 }
 
+// ---------------------------------------------------------------- tier 0: minuzie (polvere, briciole, mozziconi…)
+// Piccole e leggere: < 300 triangoli l'una, un filo più grandi del vero (il gioco le ingrandisce ancora con TOON[0]).
+function mPolvere(): G {
+  // batuffolo grigio: una palla spettinata e schiacciata, con tre peli/fili che escono
+  const R0 = rng(901);
+  const ball = warp(new THREE.IcosahedronGeometry(0.026, 1), (p) => {
+    const k = 0.75 + noise3(p.x * 90, p.y * 90, p.z * 90, 3) * 0.5;
+    p.x *= k * 1.15;
+    p.z *= k;
+    p.y = Math.max(-0.004, p.y * k * 0.55);
+  }, 80);
+  const a = part(ball, 0x9a948b);
+  paint(a, (p) => (noise3(p.x * 140, p.y * 140, p.z * 140, 9) > 0.55 ? 0xbdb7ac : p.y < 0.002 ? 0x77726a : 0x9a948b));
+  const parts: Parts = [a];
+  for (let i = 0; i < 3; i++) {
+    const t = R0() * PI * 2, l = 0.025 + R0() * 0.02;
+    const pts: V3t[] = [
+      [Math.cos(t) * 0.02, 0.006, Math.sin(t) * 0.02],
+      [Math.cos(t + 0.3) * (0.02 + l * 0.6), 0.008, Math.sin(t + 0.3) * (0.02 + l * 0.6)],
+      [Math.cos(t + 0.5) * (0.02 + l), 0.002, Math.sin(t + 0.5) * (0.02 + l)],
+    ];
+    parts.push(part(tb(pts, 0.0012, 4, 3), i === 0 ? 0x3a3a40 : 0x8a8478));
+  }
+  return finish(parts, 901, { dirt: 0.1, ao: 0.3 });
+}
+function mBriciole(): G {
+  // mucchietto di briciole di cracker: sassolini dorati di varie taglie + un pezzo coi buchini
+  const R0 = rng(902);
+  const cols = [0xd9a65a, 0xe8c07a, 0xc08a3e, 0xf0d49a];
+  const parts: Parts = [];
+  for (let i = 0; i < 5; i++) {
+    const t = R0() * PI * 2, r = R0() * 0.022, s = 0.004 + R0() * 0.005;
+    parts.push(part(new THREE.DodecahedronGeometry(s, 0), cols[i % 4], { p: [Math.cos(t) * r, s * 0.5, Math.sin(t) * r], r: [R0() * 3, R0() * 3, R0() * 3], s: [1.3, 0.6, 1] }));
+  }
+  parts.push(part(box(0.016, 0.004, 0.013), 0xe2b56a, { p: [0.004, 0.002, -0.004], r: [0.1, 0.5, 0.05] }));
+  parts.push(part(cyl(0.0013, 0.0013, 0.0008, 5), 0x9a6a2a, { p: [0.001, 0.0043, -0.003] }));
+  parts.push(part(cyl(0.0013, 0.0013, 0.0008, 5), 0x9a6a2a, { p: [0.007, 0.0043, -0.006] }));
+  return finish(parts, 902, { dirt: 0.05, ao: 0.25 });
+}
+function mMozzicone(): G {
+  // filtro color sughero a puntini, carta bianca, punta bruciata; piegato dove l'hanno spento, sdraiato
+  const L1 = 0.018, L2 = 0.022, r = 0.0055;
+  const filt = part(cyl(r, r, L1, 8), 0xd9914e, { p: [0, L1 / 2, 0] });
+  paint(filt, (p) => (noise3(p.x * 900, p.y * 900, p.z * 900, 4) > 0.62 ? 0xb06a30 : 0xd9914e));
+  const parts: Parts = [
+    filt,
+    part(cyl(r * 0.97, r * 0.97, L2, 8), 0xf2efe6, { p: [0, L1 + L2 / 2, 0] }),
+    part(cyl(r * 0.9, r * 0.97, 0.004, 8), 0x4a4440, { p: [0, L1 + L2 + 0.002, 0] }),
+    part(cyl(r * 0.6, r * 0.9, 0.0015, 8), 0x9a948c, { p: [0, L1 + L2 + 0.0047, 0] }),
+    part(cyl(r * 1.01, r * 1.01, 0.0015, 8), 0xe8d48a, { p: [0, L1 - 0.0008, 0] }), // anellino dorato
+  ];
+  warpParts(parts, (p) => {
+    if (p.y > L1) p.x += (p.y - L1) * (p.y - L1) * 9;
+    if (p.y > L1 + L2 - 0.006) p.z *= 0.75;
+  }, 60);
+  return finish(T(parts, { r: [0, 0.4, PI / 2] }), 903, { dirt: 0.2, ao: 0.2 });
+}
+function mTappo(): G {
+  // tappo a corona rovesciato: disco, gonna a pieghe, guarnizione dentro; piegato da chi l'ha aperto
+  const R = 0.0165, H = 0.0075, seg = 14;
+  const shell = warp(L([[0, H], [R * 0.9, H], [R, H * 0.8], [R * 1.08, 0.0005], [R * 1.12, 0]], seg), (p) => {
+    const th = Math.atan2(p.x, p.z), k = p.y < H * 0.8 ? 1 + 0.07 * Math.cos(seg * th) * (1 - p.y / H) : 1;
+    p.x *= k;
+    p.z *= k;
+  }, 45);
+  const out = part(shell, 0xc8262d);
+  const parts: Parts = [
+    out,
+    backFace(part(shell, 0xc9ced5)),
+    part(cyl(R * 0.82, R * 0.82, 0.0008, 10), 0xe9e4d2, { p: [0, H - 0.0012, 0] }), // guarnizione
+  ];
+  warpParts(parts, (p) => {
+    p.y += p.x * p.x * 9;
+  }, 45);
+  return finish(T(parts, { r: [PI, 0, 0.12] }), 904, { dirt: 0.25, ao: 0.15 });
+}
+function mCaramella(): G {
+  // carta di caramella aperta e stropicciata: rettangolo a righe con le due codine arricciate
+  const W = 0.05, Hh = 0.022;
+  const sheet = warp(new THREE.PlaneGeometry(W, Hh, 8, 3), (p) => {
+    const e = Math.max(0, Math.abs(p.x) / (W / 2) - 0.62) / 0.38;
+    p.z = (noise3(p.x * 120, p.y * 120, 0, 6) - 0.5) * 0.006 + Math.sin(p.x * 190) * 0.0012;
+    p.y *= 1 - e * 0.45 + e * Math.sin(p.y * 600) * 0.15;
+  }, 70);
+  const a = part(sheet, 0xffffff);
+  paint(a, (p) => (Math.abs(p.x) > W * 0.31 ? 0xf2d23a : Math.sin(p.x * 260) > 0.2 ? 0xe8338f : 0xf6e9f0));
+  const b = backFace(a);
+  paint(b, () => 0xd9d4dc); // dentro: carta argentata
+  return finish(T([a, b], { r: [-PI / 2 + 0.15, 0, 0] }), 905, { dirt: 0.15, ao: 0.1 });
+}
+function mFoglia(): G {
+  // foglia secca a lancia col bordo seghettato, nervatura scura e gambo; accartocciata
+  const sh = new THREE.Shape();
+  const n = 9, Lf = 0.065, Wf = 0.024;
+  sh.moveTo(0, 0);
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    sh.lineTo(Math.sin(t * PI) ** 0.8 * Wf * (i % 2 ? 1 : 0.8), t * Lf);
+  }
+  for (let i = n - 1; i >= 1; i--) {
+    const t = i / n;
+    sh.lineTo(-(Math.sin(t * PI) ** 0.8) * Wf * (i % 2 ? 0.8 : 1), t * Lf);
+  }
+  sh.lineTo(0, 0);
+  const top = warp(new THREE.ShapeGeometry(sh, 1), (p) => {
+    p.z = p.x * p.x * 22 + Math.sin((p.y / Lf) * PI) * 0.004 + (noise3(p.x * 80, p.y * 80, 0, 7) - 0.5) * 0.004;
+  }, 60);
+  const a = part(top, 0xffffff);
+  paint(a, (p) => (Math.abs(p.x) < 0.0012 ? 0x7a4a1e : noise3(p.x * 90, p.y * 90, 0, 8) > 0.6 ? 0x8a5a22 : p.y > Lf * 0.6 ? 0xd08a32 : 0xb8682a));
+  const b = backFace(a);
+  paint(b, () => 0x9a6a3a);
+  const stem = rod([0, -0.012, 0.0005], [0, 0.002, 0.001], 0.0012, 0x6a4420, 4);
+  return finish(T([a, b, stem], { r: [-PI / 2, 0, 0] }), 906, { dirt: 0.15, ao: 0.1 });
+}
+function mCicca(): G {
+  // gomma da masticare spiaccicata: chiazza rosa schiacciata con l'impronta della suola
+  const blob = warp(new THREE.SphereGeometry(0.013, 10, 6), (p) => {
+    const nn = noise3(p.x * 160, 0, p.z * 160, 5);
+    p.x *= 0.8 + nn * 0.5;
+    p.z *= 0.8 + nn * 0.45;
+    p.y = Math.max(0, p.y) * 0.25 + Math.sin(p.x * 700) * 0.0004;
+  }, 70);
+  const a = part(blob, 0xf07aa8);
+  paint(a, (p) => (Math.sin(p.x * 700) > 0.6 && p.y > 0.0015 ? 0xc85a86 : 0xf07aa8));
+  return finish([a], 907, { dirt: 0.3, ao: 0.1, tint: 0x6a5040 });
+}
+
 // ---------------------------------------------------------------- registro
 const BUILDERS: Record<string, () => G> = {
+  polvere: mPolvere,
+  briciole: mBriciole,
+  mozzicone: mMozzicone,
+  tappo: mTappo,
+  caramella: mCaramella,
+  foglia: mFoglia,
+  cicca: mCicca,
   lattina: mLattina,
   lattina2: mLattina2,
   bottiglia: mBottiglia,
