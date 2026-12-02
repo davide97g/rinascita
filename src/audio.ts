@@ -471,3 +471,24 @@ export const sfx = {
     blip(900, 700, t0(), 0.04, 0.05, 'triangle');
   },
 };
+
+// ---------- notte (ciclo giorno-notte, src/daynight.ts) ----------
+// Di sera i grilli friniscono anche dove il mondo non è ancora rinato del tutto (più forte sull'erba pulita),
+// e ogni tanto passa un gufo. Un suo piccolo orologio, staccato dalla musica.
+let night = 0, nightTimer = 0;
+/** Quanto è notte, 0 giorno … 1 notte piena. */
+export function setNight(n: number) {
+  night = n;
+  if (!nightTimer && n > 0) nightTimer = setInterval(nightTick, 180) as unknown as number;
+}
+function nightTick() {
+  if (!ctx || ctx.state !== 'running' || night < 0.15) return;
+  const amt = (night - 0.15) * (0.35 + life * 0.9);
+  if (Math.random() < 0.55) cricket(ctx.currentTime + Math.random() * 0.1, amt * 2.2);
+  if (night > 0.7 && Math.random() < 0.006) {
+    // gufo: due "uh" morbidi che scendono
+    const t = ctx.currentTime + 0.05;
+    blip(410, 380, t, 0.28, 0.03, 'sine', ambBus);
+    blip(390, 340, t + 0.42, 0.42, 0.028, 'sine', ambBus);
+  }
+}
