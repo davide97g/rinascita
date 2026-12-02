@@ -21,6 +21,13 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   (ogni 1-2 min, fascio dorato, 60 s per prenderli), 27 trofei, album dei 28 rifiuti con stelle, traguardi ogni 10%
   di zona. Animazioni: coriandoli, vortice del risucchio, balle allo scarico, monete che volano ai crediti, mucchio
   di rifiuti sopra Bidino, farfalle e uccelli dove è pulito, salto di Bidino e FOV a ogni colpo grosso.
+- Zone con un carattere: discarica a colline di rifiuti grigio-brune, periferia con asfalto, capannoni, muri rotti e
+  lampioni, valle col fiume, pianura a campi arati con casolari, balle di fieno e filari di pioppi, costa con spiaggia,
+  onde e schiuma, ombrelloni e pontili. Lo scenario è fuso in una mesh per riquadro da 192 m, con collisioni.
+- Altri mondi (prestigio): pulito il 95% del mondo, nella scheda Mappa si parte per un mondo nuovo (Campagna → Città →
+  Neve → Deserto → Campagna II…), con un'altra mappa, nomi e colori delle zone, scenario e pesi dei rifiuti. Si riparte
+  con la pinza (crediti, attrezzi, potenziamenti, robot e bonus azzerati); restano personaggi, album, trofei, livelli.
+  Ogni mondo pulito dà +50% di crediti e di velocità dei robot per sempre. I salvataggi vecchi sono il mondo 1.
 - Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
@@ -37,7 +44,7 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 
 Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?offline` niente server, `?give=1e6`,
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
-`?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
+`?at=x,z`, `?world=N` (mondo N, 0 = Campagna), `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
 
 Prestazioni: i rifiuti sono InstancedMesh per tipo × 3 livelli di dettaglio (meshoptimizer all'avvio), riempite
@@ -55,5 +62,7 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
   (11 alberi: querce, platano, abeti, betulle, cipressi, pioppo, salice), `optimize.ts`
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
+- `src/worlds.ts` temi dei mondi, forma e superfici delle zone, dove sta lo scenario, collisioni, regole del prestigio;
+  `src/scenery.ts` modelli dello scenario e cielo del tema; `src/worldsUi.ts` vista Mondi e viaggio
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
 - `src/old/` la vecchia versione idle (riferimento)

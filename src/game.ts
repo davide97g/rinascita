@@ -3,6 +3,7 @@
 import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONES, type Bot, type Tier, type Tool, type Track } from './data';
 import { Field } from './field';
 import { freshFun, type Fun } from './fun';
+import { prestigeMult } from './worlds';
 
 export type State = {
   v: 2;
@@ -25,6 +26,7 @@ export type State = {
   started: number;
   saved: number; // ms dell'ultimo salvataggio (orologio locale)
   play: number; // secondi giocati
+  world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
 };
 
 const KEY = 'trashme-save-v2';
@@ -34,6 +36,7 @@ export function fresh(): State {
   return {
     v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], char: 'bidino', chars: ['bidino'], zoneSel: 0,
     pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
+    world: 0,
   };
 }
 
@@ -127,7 +130,7 @@ export function buyPerk(s: State, id: string) {
 }
 
 // ---------- soldi ----------
-export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1);
+export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1) * prestigeMult(s.world); // × bonus dei mondi puliti
 /** Rifiuto arrivato nel cestino di Bidino: conta per la pulizia, i crediti arrivano allo scarico. */
 export function stash(s: State, kg: number) {
   s.total += kg;
@@ -166,7 +169,7 @@ export function buyBot(s: State, b: Bot, zone: number) {
   arr[zone]++;
   return true;
 }
-export const botMult = (s: State) => (hasPerk(s, 'officina') ? 1.5 : 1) * (hasPerk(s, 'officina2') ? 3 : 1);
+export const botMult = (s: State) => (hasPerk(s, 'officina') ? 1.5 : 1) * (hasPerk(s, 'officina2') ? 3 : 1) * prestigeMult(s.world); // × bonus dei mondi
 export const botRate = (s: State, b: Bot) => b.rate * botMult(s);
 
 /** Zona aperta? La 0 sì, le altre quando la precedente è pulita abbastanza. */
