@@ -125,6 +125,13 @@
       .trow span { font-size: 12px; color: var(--ink-2); font-weight: 700; }
       .icon-btn { pointer-events: auto; background: var(--paper); border: 3px solid var(--line); border-radius: 12px; box-shadow: 0 3px 0 var(--line); padding: 3px 10px; font-weight: 900; font-size: 13px; }
       .icon-btn[aria-pressed="true"] { background: #ffd9d4; }
+      .audio-pop { pointer-events: auto; display: grid; gap: 6px; width: 230px; padding: 8px 12px 10px; }
+      .audio-pop label { display: grid; grid-template-columns: 58px 1fr 34px; align-items: center; gap: 8px; font-weight: 900; font-size: 13px; }
+      .audio-pop b { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+      .audio-pop input[type="range"] { width: 100%; accent-color: #2a9d55; height: 24px; touch-action: none; }
+      .audio-pop .ap-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .audio-pop small { font-size: 11px; opacity: 0.7; }
+      .audio-pop kbd { font-size: 10px; }
 
       .dock { position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 10px; align-items: end; }
       .tool-card { display: flex; gap: 10px; align-items: center; background: var(--paper); border: 3px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 6px 12px 6px 8px; }
@@ -279,7 +286,12 @@
           <div class="bar"><i id="binBar"></i></div>
           <div class="bk" id="binKg">0 / 0 kg</div>
         </div>
-        <button class="icon-btn" id="mute" aria-pressed="false" title="Muto (M)">Audio</button>
+        <button class="icon-btn" id="mute" aria-pressed="false" aria-expanded="false" aria-controls="audioPop" title="Volume (M = muto)">Audio</button>
+        <div class="chip audio-pop" id="audioPop" hidden>
+          <label><span>Musica</span><input type="range" id="volMusic" min="0" max="100" step="1" /><b id="volMusicV"></b></label>
+          <label><span>Effetti</span><input type="range" id="volSfx" min="0" max="100" step="1" /><b id="volSfxV"></b></label>
+          <div class="ap-row"><button class="icon-btn" id="muteAll" aria-pressed="false">Muto <kbd>M</kbd></button><small id="trackInfo"></small></div>
+        </div>
       </div>
     </div>
 

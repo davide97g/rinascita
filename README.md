@@ -55,6 +55,9 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - Confronti col mondo vero (`src/compare.ts`): a ogni soglia di tonnellate raccolte (0,1 t … 50.000 t) un banner tipo
   "Come il Brasile in un'ora", lo storico nella scheda Mappa. Rifiuti urbani annui per paese: World Bank, What a Waste
   2.0 (CC BY 4.0); Italia: ISPRA, Rapporto Rifiuti Urbani 2025 (29,9 Mt nel 2024).
+- Audio: il pulsante Audio apre il pannello con due slider, Musica ed Effetti (rumori + ambiente), salvati nel browser;
+  M è il muto di tutto. Brani opzionali in `music/` (`tema.mp3`, `notte.mp3`, `sfida.mp3`, fatti con Suno): se ci sono
+  prendono il posto del synth e si danno il cambio in dissolvenza (notte di notte, sfida nella Sfida del giorno).
 - Sfida del giorno (`src/daily.ts`, `src/dailyBoard.ts`): 3 minuti in un'arena di 60×60 m generata dalla data di Roma
   (piazzale, parco o spiaggia), uguale per tutti quel giorno. Attrezzo fisso (Kercher da gara, cestino 200 kg), isola
   ecologica sul lato nord, tre rifiuti d'oro da +60 kg. Punti = kg scaricati + bonus combo + oro; il cestino a fine

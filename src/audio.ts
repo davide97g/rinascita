@@ -1,4 +1,4 @@
-// Suoni e musica generati con Web Audio, nessun file esterno.
+// Suoni e musica generati con Web Audio; brani opzionali in music/ (tema, notte, sfida) al posto del synth.
 // Musica: "Tutto Pulito!", funk-pop da chiptune originale in Re maggiore a 112 BPM (vedi la sezione musica).
 // Il suono segue il mondo: nella discarica vento e ronzio di fabbrica e strumenti filtrati scuri;
 // man mano che la terra rinasce il filtro si apre, i campanelli si fanno avanti, arrivano uccellini e grilli.
@@ -16,9 +16,16 @@ let chord = 0; // accordo che sta suonando: la nota della combo ci sta dentro
 let life = 0; // 0 discarica … 1 rinata
 const VOL = 0.6;
 const KEY = 'rinascita-muted';
+const VOL_KEY = 'trashme-vol';
+/** Volumi scelti dal giocatore, 0..1: musica (brani o sintetizzata) ed effetti (rumori del gioco + ambiente). */
+const vol = { music: 1, sfx: 1 }; // al massimo = i livelli di prima
 try {
   muted = localStorage.getItem(KEY) === '1';
+  Object.assign(vol, JSON.parse(localStorage.getItem(VOL_KEY) || '{}'));
 } catch {}
+// curva percettiva: lo slider a metà suona "a metà", non quasi spento
+const curve = (x: number) => Math.max(0, Math.min(1, x)) ** 2;
+const SYNTH = 0.05, SFX = 0.6, AMB = 0.5, TRACK = 0.55;
 
 const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 let tOff = 0; // solo per il rendering offline degli effetti
@@ -35,6 +42,7 @@ export function initAudio() {
   buildGraph();
   startMusic();
   setLife(life);
+  loadTracks();
 }
 /** Bus, filtri, eco, rumori continui (vento, ronzio, risucchio) sul contesto corrente. */
 function buildGraph() {
@@ -50,13 +58,13 @@ function buildGraph() {
   comp.attack.value = 0.01;
   comp.release.value = 0.2;
   musicBus = ctx.createGain();
-  musicBus.gain.value = 0.05;
+  musicBus.gain.value = SYNTH * curve(vol.music);
   musicBus.connect(comp).connect(master);
   sfxBus = ctx.createGain();
-  sfxBus.gain.value = 0.6;
+  sfxBus.gain.value = SFX * curve(vol.sfx);
   sfxBus.connect(master);
   ambBus = ctx.createGain();
-  ambBus.gain.value = 0.5;
+  ambBus.gain.value = AMB * curve(vol.sfx);
   ambBus.connect(master);
   toneFilter = ctx.createBiquadFilter();
   toneFilter.type = 'lowpass';
@@ -158,6 +166,90 @@ export function toggleMute() {
 }
 export const isMuted = () => muted;
 
+/** Volume di musica o effetti (0..1), salvato nel browser. */
+export function setVolume(which: 'music' | 'sfx', v: number) {
+  vol[which] = Math.max(0, Math.min(1, v));
+  try {
+    localStorage.setItem(VOL_KEY, JSON.stringify(vol));
+  } catch {}
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  if (which === 'sfx') {
+    sfxBus.gain.setTargetAtTime(SFX * curve(vol.sfx), t, 0.03);
+    ambBus.gain.setTargetAtTime(AMB * curve(vol.sfx), t, 0.03);
+  } else applyMusicGains(0.03);
+}
+export const getVolume = (which: 'music' | 'sfx') => vol[which];
+
+// ---------- brani (file in music/, fatti con Suno): tema, notte, sfida ----------
+// Se ci sono, sostituiscono la musica sintetizzata e si danno il cambio in dissolvenza secondo il momento:
+// "sfida" nella Sfida del giorno, "notte" di notte, "tema" il resto. Manca un file: per quel momento si usa il
+// tema, e se manca anche quello resta la musica sintetizzata. Il filtro si apre col mondo che rinasce, come il synth.
+export type Mood = 'tema' | 'notte' | 'sfida';
+const MOODS: Mood[] = ['tema', 'notte', 'sfida'];
+const tracks: Partial<Record<Mood, { el: HTMLAudioElement; g: GainNode }>> = {};
+let trackBus: GainNode | null = null, trackFilter: BiquadFilterNode | null = null;
+let mood: Mood = 'tema', playing: Mood | null = null;
+function loadTracks() {
+  if (!ctx || typeof Audio === 'undefined') return;
+  trackFilter = ctx.createBiquadFilter();
+  trackFilter.type = 'lowpass';
+  trackFilter.frequency.value = 20000;
+  trackBus = ctx.createGain();
+  trackBus.gain.value = TRACK * curve(vol.music);
+  trackFilter.connect(trackBus).connect(master);
+  for (const m of MOODS) {
+    const el = new Audio();
+    el.loop = true;
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.addEventListener('canplaythrough', () => {
+      if (tracks[m] || !ctx) return;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      ctx.createMediaElementSource(el).connect(g).connect(trackFilter!);
+      tracks[m] = { el, g };
+      pickTrack();
+    }, { once: true });
+    el.addEventListener('error', () => {}, { once: true }); // file assente: va bene, c'è il resto
+    el.src = `music/${m}.mp3`;
+  }
+}
+const trackFor = (m: Mood): Mood | null => (tracks[m] ? m : tracks.tema ? 'tema' : null);
+function pickTrack() {
+  if (!ctx) return;
+  const want = trackFor(mood);
+  if (want === playing) return;
+  const t = ctx.currentTime;
+  if (playing) {
+    const was = playing, old = tracks[was]!;
+    old.g.gain.setTargetAtTime(0, t, 0.6);
+    setTimeout(() => playing !== was && old.el.pause(), 3500); // a dissolvenza finita
+  }
+  playing = want;
+  if (want) {
+    const cur = tracks[want]!;
+    if (want === 'sfida') cur.el.currentTime = 0; // la sfida riparte da capo a ogni tentativo
+    void cur.el.play().catch(() => {});
+    cur.g.gain.setTargetAtTime(1, t, 0.5);
+  }
+  applyMusicGains(0.6);
+}
+/** Synth zitto quando suona un brano; i brani seguono lo slider della musica. */
+function applyMusicGains(tc: number) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  musicBus.gain.setTargetAtTime(playing ? 0 : SYNTH * curve(vol.music), t, tc);
+  trackBus?.gain.setTargetAtTime(TRACK * curve(vol.music), t, tc);
+}
+/** Il momento del gioco: sceglie il brano (se ci sono i file). */
+export function setMood(m: Mood) {
+  if (m === mood) return;
+  mood = m;
+  pickTrack();
+}
+export const hasTracks = () => !!playing;
+
 /** Quanto è rinato il mondo visibile, 0..1: muove vento, ronzio, filtro della musica, animali. */
 export function setLife(c: number) {
   life = c;
@@ -167,6 +259,7 @@ export function setLife(c: number) {
   wind!.f.frequency.setTargetAtTime(300 + 200 * Math.sin(t * 0.13) ** 2, t, 1);
   hum!.gain.setTargetAtTime(0.05 * Math.max(0, 1 - c * 1.6), t, 0.5);
   toneFilter.frequency.setTargetAtTime(toneHz(), t, 0.6);
+  trackFilter?.frequency.setTargetAtTime(2200 * Math.pow(9, Math.min(1, c * 1.2)), t, 0.8); // 2,2 kHz … aperto
 }
 
 // ---------- strumenti ----------
@@ -384,6 +477,11 @@ function startMusic() {
 }
 function schedule() {
   if (!ctx || ctx.state !== 'running') return;
+  if (playing) {
+    // suona un brano: il synth non lavora, riparte pulito se il brano sparisce
+    nextAt = ctx.currentTime + 0.2;
+    return;
+  }
   scheduleUntil(ctx.currentTime + 0.3);
 }
 function scheduleUntil(end: number) {

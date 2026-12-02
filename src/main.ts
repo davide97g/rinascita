@@ -9,7 +9,7 @@ import { BOTS, MAT, PERKS, STATIONS, STATION_R, TOOLS, TRACKS, TRASH, ZONES, typ
 import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, isBig, zoneAt, zoneDist, type Item } from './field';
 import * as G from './game';
 import { fmtKg, fmtTime } from './format';
-import { initAudio, isMuted, setDrive, setLife, setSuck, sfx, toggleMute } from './audio';
+import { getVolume, hasTracks, initAudio, isMuted, setDrive, setLife, setMood, setSuck, setVolume, sfx, toggleMute } from './audio';
 import { setNight } from './audio';
 import { createTerrain, groundY } from './terrain';
 import { createTrashView, itemMatrix } from './trashView';
@@ -1551,14 +1551,48 @@ $('mOk').addEventListener('click', () => {
   m?.then?.();
   showModal();
 });
+// audio: il pulsante apre il pannello coi volumi separati (musica / effetti); M resta il muto di tutto
 function muteBtn() {
   toggleMute();
+  audioLabels();
+}
+function audioLabels() {
   $('mute').setAttribute('aria-pressed', String(isMuted()));
   $('mute').textContent = isMuted() ? 'Muto' : 'Audio';
+  $('muteAll').setAttribute('aria-pressed', String(isMuted()));
+  for (const [id, w] of [['volMusic', 'music'], ['volSfx', 'sfx']] as const) {
+    const v = Math.round(getVolume(w) * 100);
+    $<HTMLInputElement>(id).value = String(v);
+    $(id + 'V').textContent = v + '%';
+  }
+  $('trackInfo').textContent = hasTracks() ? 'brani Suno' : '';
 }
-$('mute').addEventListener('click', muteBtn);
-$('mute').setAttribute('aria-pressed', String(isMuted()));
-$('mute').textContent = isMuted() ? 'Muto' : 'Audio';
+function audioPop(open = $('audioPop').hidden) {
+  $('audioPop').hidden = !open;
+  $('mute').setAttribute('aria-expanded', String(open));
+  if (open) audioLabels();
+}
+$('mute').addEventListener('click', (e) => {
+  e.stopPropagation();
+  initAudio();
+  audioPop();
+});
+$('muteAll').addEventListener('click', muteBtn);
+for (const [id, w] of [['volMusic', 'music'], ['volSfx', 'sfx']] as const) {
+  const el = $<HTMLInputElement>(id);
+  el.addEventListener('input', () => {
+    setVolume(w, +el.value / 100);
+    if (isMuted() && +el.value > 0) toggleMute(); // muovere uno slider toglie il muto
+    audioLabels();
+  });
+  if (w === 'sfx') el.addEventListener('change', () => sfx.upgrade()); // assaggio del volume effetti
+}
+// il pannello non deve far partire aspirazione o camera, e si chiude toccando fuori
+for (const ev of ['pointerdown', 'mousedown', 'touchstart'] as const) $('audioPop').addEventListener(ev, (e) => e.stopPropagation());
+addEventListener('pointerdown', (e) => {
+  if (!$('audioPop').hidden && !(e.target as HTMLElement).closest?.('#audioPop, #mute')) audioPop(false);
+});
+audioLabels();
 
 const TOOL_IC = ['0', '1', '2', '3', '4', '5', '6', '∞'];
 function renderToolCard() {
@@ -2154,6 +2188,7 @@ function frame(t: number) {
   now += dt;
   if (daily.active) {
     // Sfida del giorno: si aggiorna e si disegna solo l'arena
+    setMood('sfida'); // brano della sfida (se c'è)
     daily.update(dt, t);
     composer.render();
     return;
@@ -2204,6 +2239,7 @@ function frame(t: number) {
   terrain.uniforms.uTime.value = now;
   dn.update(dt, s.play, P.x, P.z, cleanAt, now); // giorno-notte
   setNight(dn.state.night); // grilli e gufo
+  setMood(dn.state.night > 0.5 ? 'notte' : 'tema'); // brani Suno (se ci sono): di notte il suo
   mark('nature');
   if (started && now - hudAt > 0.15) {
     hudAt = now;
