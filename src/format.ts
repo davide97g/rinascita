@@ -15,6 +15,7 @@ export function fmtNum(n: number): string {
 }
 
 export function fmtKg(kg: number): string {
+  if (kg > 0 && kg < 1) return `${Math.max(1, Math.round(kg * 1000))} g`;
   if (kg < 1000) return `${kg < 10 ? it1.format(kg) : Math.floor(kg)} kg`;
   return `${fmtNum(kg / 1000)} t`;
 }

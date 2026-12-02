@@ -80,8 +80,43 @@ export function initAudio() {
     o.start();
     o2.start();
   }
+  // risucchio: rumore filtrato + motore, a volume e tono secondo la potenza
+  {
+    const s = ctx.createBufferSource();
+    s.buffer = noiseBuf;
+    s.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 900;
+    f.Q.value = 0.9;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = 90;
+    const of = ctx.createBiquadFilter();
+    of.type = 'lowpass';
+    of.frequency.value = 400;
+    const og = ctx.createGain();
+    og.gain.value = 0.25;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    s.connect(f).connect(g);
+    o.connect(of).connect(og).connect(g);
+    g.connect(sfxBus);
+    s.start();
+    o.start();
+    suck = { g, f, o };
+  }
   startMusic();
   setLife(life);
+}
+let suck: { g: GainNode; f: BiquadFilterNode; o: OscillatorNode } | null = null;
+/** Motore dell'attrezzo: on = sta aspirando, load = quanta roba in volo (0..1), size = taglia attrezzo (0..1). */
+export function setSuck(on: boolean, load: number, size: number) {
+  if (!ctx || !suck) return;
+  const t = ctx.currentTime;
+  suck.g.gain.setTargetAtTime(on ? 0.05 + 0.07 * load : 0, t, on ? 0.06 : 0.15);
+  suck.f.frequency.setTargetAtTime((on ? 700 + 900 * load : 400) * (1.3 - size * 0.7), t, 0.1);
+  suck.o.frequency.setTargetAtTime((on ? 70 + 50 * load : 40) * (1.2 - size * 0.6), t, 0.15);
 }
 
 export function toggleMute() {
@@ -225,7 +260,30 @@ function cricket(t: number, amt: number) {
 }
 
 // ---------- effetti ----------
+let popAt = 0, popN = 0;
 export const sfx = {
+  /** Un rifiuto entra nel bocchettone: più è grosso, più il suono è basso e pieno. */
+  pop(tier: number) {
+    if (!ctx) return;
+    const t = t0();
+    if (t - popAt < 0.025) return; // non più di ~40 al secondo
+    popN = t - popAt < 0.4 ? popN + 1 : 0;
+    popAt = t;
+    const climb = Math.min(12, popN) * 0.03; // in serie salgono di tono: soddisfazione
+    const p = (1 + climb) * (0.92 + Math.random() * 0.16) * [1, 1.4, 1.15, 0.85, 0.6, 0.42, 0.32][tier];
+    blip(900 * p, 420 * p, t, 0.06, 0.11, 'sine');
+    blip(1500 * p, 1900 * p, t + 0.01, 0.04, 0.035, 'triangle');
+    rustle(t, 0.05, 0.03 + tier * 0.012, 2600 * p);
+    if (tier >= 4) {
+      blip(140, 60, t, 0.25, 0.25, 'sine');
+      rustle(t, 0.25, 0.12, 500);
+    }
+  },
+  /** Un ingombrante con marchio: ka-ching. */
+  bigOne() {
+    const t = t0();
+    [88, 93, 100].forEach((m, i) => blip(hz(m), hz(m), t + i * 0.06, 0.25, 0.06, 'triangle'));
+  },
   collect(item: boolean) {
     const t = t0(), p = 0.9 + Math.random() * 0.25;
     blip(520 * p, 300 * p, t, 0.09, 0.16);

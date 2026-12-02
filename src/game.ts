@@ -1,187 +1,198 @@
-// Stato e regole: raccolta, acquisti, regioni, salvataggio, progressi a gioco chiuso.
-import { BOAT_COST, GENS, GROWTH, STAGES, STAGE_BONUS, UPS, type Gen, type Up } from './data';
+// Stato e regole di Trash-Me: soldi (kg riciclati), attrezzi, potenziamenti, robot per zona, salvataggio.
+// Il mondo (cosa è stato raccolto) vive in Field; qui c'è l'economia.
+import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONES, type Bot, type Tier, type Tool, type Track } from './data';
+import { Field } from './field';
 
 export type State = {
-  v: 1;
-  kg: number; // spendibili
-  total: number; // raccolti in tutto
-  stage: number; // regione in corso (STAGES.length = tutte rinate)
-  stageKg: number; // raccolti nella regione in corso
-  gens: Record<string, number>;
-  ups: string[];
-  boat: boolean;
-  taps: number;
-  treasures: number;
+  v: 2;
+  kg: number; // crediti spendibili
+  total: number; // kg raccolti in tutto (anche dai robot)
+  tool: string; // attrezzo in mano
+  tools: string[]; // attrezzi comprati
+  tracks: Record<Track['id'], number>;
+  bots: Record<string, number[]>; // robot comprati per zona
+  perks: string[];
+  zoneSel: number; // zona dove vanno i robot nuovi
+  pos: [number, number, number]; // x, z, direzione di Bidino
+  seen: string[]; // tipi di rifiuto già aspirati (collezione)
+  field: string; // bitset dei raccolti (Field.encode)
   started: number;
-  last: number;
+  saved: number; // ms dell'ultimo salvataggio (orologio locale)
+  play: number; // secondi giocati
 };
 
-const KEY = 'rinascita-save-v1';
+const KEY = 'trashme-save-v2';
 
 export function fresh(): State {
   const now = Date.now();
-  return { v: 1, kg: 0, total: 0, stage: 0, stageKg: 0, gens: {}, ups: [], boat: false, taps: 0, treasures: 0, started: now, last: now };
+  return {
+    v: 2, kg: 0, total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0 }, bots: {}, perks: [], zoneSel: 0,
+    pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
+  };
 }
 
-export function load(): State {
+export function loadLocal(): State | null {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw) as State;
-      if (s && s.v === 1) return Object.assign(fresh(), s);
+      if (s && s.v === 2) return Object.assign(fresh(), s);
     }
   } catch {}
-  return fresh();
+  return null;
 }
-
-export function save(s: State) {
-  s.last = Date.now();
+export function saveLocal(s: State) {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
   } catch {}
 }
-
-export function wipe() {
+export function wipeLocal() {
   try {
     localStorage.removeItem(KEY);
   } catch {}
 }
 
-export const has = (s: State, id: string) => s.ups.includes(id);
-export const owned = (s: State, id: string) => s.gens[id] || 0;
-export const stagesDone = (s: State) => Math.min(s.stage, STAGES.length);
-
-export function genMult(s: State, id: string) {
-  let m = 1;
-  for (const u of UPS) if (u.kind.t === 'gen' && u.kind.gen === id && has(s, u.id)) m *= u.kind.mult;
-  return m;
+// ---------- attrezzo ----------
+export const tool = (s: State): Tool => TOOLS.find((t) => t.id === s.tool) || TOOLS[0];
+export const hasPerk = (s: State, id: string) => s.perks.includes(id);
+export const trackLv = (s: State, id: Track['id']) => s.tracks[id] || 0;
+/** Statistiche effettive dell'attrezzo in mano con i potenziamenti. */
+export function gear(s: State) {
+  const t = tool(s);
+  return {
+    tier: t.tier as Tier,
+    radius: t.radius * (1 + TRACKS[0].per * trackLv(s, 'raggio')) * (hasPerk(s, 'calamita') ? 1.3 : 1),
+    flow: Math.round(t.flow * (1 + TRACKS[1].per * trackLv(s, 'flusso'))),
+    pull: t.pull * (1 + TRACKS[1].per * trackLv(s, 'flusso')),
+    speed: t.speed * (1 + TRACKS[2].per * trackLv(s, 'ruote')),
+  };
 }
-
-export function globalMult(s: State) {
-  let m = 1;
-  for (const u of UPS) if (u.kind.t === 'global' && has(s, u.id)) m += u.kind.pct;
-  return m * (1 + STAGE_BONUS * stagesDone(s));
-}
-
-export function genRate(s: State, g: Gen) {
-  return g.rate * owned(s, g.id) * genMult(s, g.id) * globalMult(s);
-}
-
-export function rate(s: State) {
-  let r = 0;
-  for (const g of GENS) r += genRate(s, g);
-  return r;
-}
-
-export function tapValue(s: State) {
-  let mult = 1, pct = 0;
-  for (const u of UPS) {
-    if (!has(s, u.id)) continue;
-    if (u.kind.t === 'tap') mult *= u.kind.mult;
-    if (u.kind.t === 'tapPct') pct += u.kind.pct;
-  }
-  return mult * (1 + 0.5 * stagesDone(s)) + pct * rate(s);
-}
-
-export function cost(s: State, g: Gen, n = 1) {
-  const c0 = g.base * Math.pow(GROWTH, owned(s, g.id));
-  return (c0 * (Math.pow(GROWTH, n) - 1)) / (GROWTH - 1);
-}
-
-export function maxBuy(s: State, g: Gen) {
-  const c0 = g.base * Math.pow(GROWTH, owned(s, g.id));
-  return Math.max(0, Math.floor(Math.log((s.kg * (GROWTH - 1)) / c0 + 1) / Math.log(GROWTH)));
-}
-
-export function buyGen(s: State, g: Gen, n: number) {
-  if (n <= 0) return false;
-  const c = cost(s, g, n);
-  if (c > s.kg) return false;
+export const trackCost = (s: State, tr: Track) => tr.base * Math.pow(tr.growth, trackLv(s, tr.id)) * toolScale(s);
+/** I potenziamenti costano in proporzione all'attrezzo: con la turbina un livello vale molto di più. */
+const toolScale = (s: State) => Math.max(1, tool(s).cost / 30);
+export function buyTrack(s: State, tr: Track) {
+  const c = trackCost(s, tr);
+  if (trackLv(s, tr.id) >= tr.max || s.kg < c) return false;
   s.kg -= c;
-  s.gens[g.id] = owned(s, g.id) + n;
+  s.tracks[tr.id] = trackLv(s, tr.id) + 1;
+  return true;
+}
+export function buyTool(s: State, t: Tool) {
+  if (s.tools.includes(t.id)) {
+    s.tool = t.id;
+    return true;
+  }
+  if (s.kg < t.cost) return false;
+  s.kg -= t.cost;
+  s.tools.push(t.id);
+  s.tool = t.id;
+  s.tracks = { raggio: 0, flusso: 0, ruote: 0 }; // attrezzo nuovo, potenziamenti da rifare (costano in scala)
+  return true;
+}
+export function buyPerk(s: State, id: string) {
+  const p = PERKS.find((x) => x.id === id)!;
+  if (hasPerk(s, id) || s.kg < p.cost) return false;
+  s.kg -= p.cost;
+  s.perks.push(id);
   return true;
 }
 
-export function upAvailable(s: State, u: Up) {
-  if (has(s, u.id)) return false;
-  if (u.req.gen && owned(s, u.req.gen) < (u.req.count || 1)) return false;
-  if (u.req.total && s.total < u.req.total) return false;
-  return true;
-}
-
-export function buyUp(s: State, u: Up) {
-  if (!upAvailable(s, u) || s.kg < u.cost) return false;
-  s.kg -= u.cost;
-  s.ups.push(u.id);
-  return true;
-}
-
-/** Un generatore si vede quando ne hai uno o quando ti sei avvicinato al suo prezzo. */
-export function genVisible(s: State, i: number) {
-  const g = GENS[i];
-  return owned(s, g.id) > 0 || s.total >= g.base * 0.4 || i === 0;
-}
-
-/** Aggiunge kg raccolti. Ritorna gli indici delle regioni rinate in questo passo. */
-export function gain(s: State, kg: number): number[] {
-  const done: number[] = [];
-  s.kg += kg;
+// ---------- soldi ----------
+export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1);
+/** Kg raccolti: diventano crediti (col moltiplicatore del riciclo). */
+export function earn(s: State, kg: number) {
   s.total += kg;
-  let left = kg;
-  while (left > 0 && s.stage < STAGES.length) {
-    const need = STAGES[s.stage].kg - s.stageKg;
-    if (left < need) {
-      s.stageKg += left;
-      left = 0;
-    } else {
-      left -= need;
-      done.push(s.stage);
-      s.stage++;
-      s.stageKg = 0;
-    }
-  }
-  return done;
+  s.kg += kg * creditMult(s);
 }
 
-/** Avanzamento della regione in corso, 0..1. */
-export function stageProgress(s: State) {
-  if (s.stage >= STAGES.length) return 1;
-  return Math.min(1, s.stageKg / STAGES[s.stage].kg);
-}
-
-export const offlineRate = (s: State) => (has(s, 'notte') ? 1 : 0.6);
-export const OFFLINE_CAP = 7 * 86400;
-
-/** Raccolta mentre il gioco era chiuso: produzione a tratti, così le regioni rinate nel frattempo aumentano il ritmo. */
-export function catchUp(s: State, seconds: number) {
-  seconds = Math.min(seconds, OFFLINE_CAP);
-  let got = 0;
-  const regions: number[] = [];
-  let t = seconds;
-  while (t > 0) {
-    const r = rate(s) * offlineRate(s);
-    if (r <= 0) break;
-    const step = Math.min(t, 600);
-    got += r * step;
-    regions.push(...gain(s, r * step));
-    t -= step;
-  }
-  return { seconds, got, regions };
-}
-
-export function canBoat(s: State) {
-  return s.stage >= STAGES.length && !s.boat;
-}
-
-export function buyBoat(s: State) {
-  if (!canBoat(s) || s.kg < BOAT_COST) return false;
-  s.kg -= BOAT_COST;
-  s.boat = true;
+// ---------- robot ----------
+export const botCount = (s: State, id: string) => (s.bots[id] || []).reduce((a, b) => a + b, 0);
+export const botsIn = (s: State, id: string, z: number) => (s.bots[id] || [])[z] || 0;
+export const botCost = (s: State, b: Bot, n = 1) => {
+  const c0 = b.base * Math.pow(BOT_GROWTH, botCount(s, b.id));
+  return (c0 * (Math.pow(BOT_GROWTH, n) - 1)) / (BOT_GROWTH - 1);
+};
+export function buyBot(s: State, b: Bot, zone: number) {
+  const c = botCost(s, b);
+  if (s.kg < c) return false;
+  s.kg -= c;
+  const arr = (s.bots[b.id] ||= []);
+  while (arr.length <= zone) arr.push(0);
+  arr[zone]++;
   return true;
 }
+export const botMult = (s: State) => (hasPerk(s, 'officina') ? 1.5 : 1) * (hasPerk(s, 'officina2') ? 3 : 1);
+export const botRate = (s: State, b: Bot) => b.rate * botMult(s);
 
-export function treasureValue(s: State) {
-  return Math.max(rate(s) * 60, tapValue(s) * 40) * (has(s, 'tesoro2') ? 2 : 1);
+/** Zona aperta? La 0 sì, le altre quando la precedente è pulita abbastanza. */
+export function zoneOpen(f: Field, z: number): boolean {
+  if (z <= 0) return true;
+  return zoneOpen(f, z - 1) && f.zonePct(z - 1) >= ZONES[z].unlock;
+}
+export function zonesOpen(f: Field) {
+  let n = 1;
+  while (n < ZONES.length && zoneOpen(f, n)) n++;
+  return n;
 }
 
-export const treasureEvery = (s: State) => (has(s, 'tesoro1') ? 75 : 150);
+/**
+ * Chi lavora dove: per ogni tipo di robot e zona, kg/s e forza. Se una zona non ha più nulla che quel robot
+ * possa aspirare, i suoi robot passano alla prossima zona aperta che ne ha (così non restano mai fermi).
+ */
+export type Crew = { zone: number; bot: Bot; n: number; rate: number }[];
+export function crews(s: State, f: Field): Crew {
+  const out: Crew = [];
+  const open = zonesOpen(f);
+  for (const b of BOTS) {
+    const arr = s.bots[b.id] || [];
+    arr.forEach((n, z) => {
+      if (!n) return;
+      let zz = z;
+      while (zz < open && f.zoneLeft(zz, b.tier) < 0.01) zz++;
+      if (zz >= open) {
+        // tutto pulito fin dove si può: cerca indietro
+        zz = z;
+        while (zz >= 0 && f.zoneLeft(zz, b.tier) < 0.01) zz--;
+        if (zz < 0) return;
+      }
+      out.push({ zone: zz, bot: b, n, rate: botRate(s, b) * n });
+    });
+  }
+  return out;
+}
+export const autoRate = (s: State, f: Field) => crews(s, f).reduce((a, c) => a + c.rate, 0);
+export const offlineRate = (s: State) => (hasPerk(s, 'notte') ? 1 : OFFLINE_RATE);
+
+/**
+ * Lavoro dei robot per `seconds` (gioco chiuso o robot lontani): toglie dal mondo in ordine di macchie.
+ * Ritorna kg totali; onItem per gli effetti. A tratti, così se una zona finisce i robot passano alla successiva.
+ */
+export function work(s: State, f: Field, seconds: number, factor = 1, onItem?: Parameters<Field['sweep']>[3], skipZone = -1) {
+  let got = 0, t = seconds;
+  while (t > 0) {
+    const step = Math.min(t, 300);
+    const cr = crews(s, f);
+    if (!cr.length) break;
+    let stepGot = 0;
+    for (const c of cr) {
+      if (c.zone === skipZone) continue;
+      stepGot += f.sweep(c.zone, c.rate * step * factor, c.bot.tier, onItem);
+    }
+    got += stepGot;
+    t -= step;
+    if (stepGot <= 0 && cr.every((c) => c.zone !== skipZone)) break;
+  }
+  if (got > 0) earn(s, got);
+  return got;
+}
+
+export function catchUpSeconds(seconds: number) {
+  return Math.max(0, Math.min(seconds, OFFLINE_CAP));
+}
+
+/** Stato pronto da salvare (bitset incluso). */
+export function snapshot(s: State, f: Field): State {
+  s.field = f.encode();
+  s.saved = Date.now();
+  return s;
+}

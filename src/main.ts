@@ -1,69 +1,689 @@
-// Rinascita: idle game. Bidino ripulisce un mondo-discarica; dove pulisce, la natura rinasce.
-import { BOAT_COST, GENS, STAGES, STAGE_BONUS, UPS, type Gen, type Up } from './data';
-import { initAudio, isMuted, setLife, sfx, toggleMute } from './audio';
-import { fmtKg, fmtTime } from './format';
+// Trash-Me: Bidino aspira un mondo gigante sommerso dai rifiuti. Terza persona, attrezzi sempre più grossi,
+// robot che puliscono da soli (anche a gioco chiuso: il server conta il tempo), la natura che rinasce.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { BOTS, PERKS, TOOLS, TRACKS, TRASH, ZONES, type Bot } from './data';
+import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, zoneAt, zoneDist, type Item } from './field';
 import * as G from './game';
-import { C_START, createWorld } from './world';
+import { fmtKg, fmtTime } from './format';
+import { initAudio, isMuted, setLife, setSuck, sfx, toggleMute } from './audio';
+import { createTerrain, groundY } from './terrain';
+import { createTrashView, itemMatrix } from './trashView';
+import { createNature } from './nature';
+import { trashGeometry, trashMaterial } from './models/trash';
+import { makeBidino } from './models/bidino';
+import { makeTool } from './models/tools';
+import { makeRobot } from './models/robots';
+import { pull, push } from './sync';
+import { buildHome, buildFence } from './props';
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const q = new URLSearchParams(location.search);
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const hasPad = q.has('touch') || matchMedia('(pointer: coarse)').matches;
+const low = hasPad || q.has('low');
+const fmtPct = (x: number) => (x >= 0.9995 ? '100%' : x < 0.001 && x > 0 ? '<0,1%' : `${(x * 100).toLocaleString('it-IT', { maximumFractionDigits: x < 0.1 ? 1 : 0 })}%`);
+
+// ---------- render ----------
+THREE.ColorManagement.enabled = true;
 const canvas = $<HTMLCanvasElement>('c');
-const sheet = $('sheet');
-const s = G.load();
-const world = createWorld(canvas);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, powerPreference: 'high-performance', preserveDrawingBuffer: q.has('shot') });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 3000);
+const SKY_TOP = new THREE.Color(0x4aa8f0), SKY_HOR = new THREE.Color(0xd6eefc);
+scene.fog = new THREE.Fog(SKY_HOR.clone(), 120, low ? 650 : 950);
+{
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(2500, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: { top: { value: SKY_TOP }, hor: { value: SKY_HOR }, sun: { value: new THREE.Vector3(0.5, 0.55, 0.3).normalize() } },
+      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
+      fragmentShader: `uniform vec3 top, hor, sun; varying vec3 vD;
+        void main(){ float h = clamp(vD.y, 0., 1.); vec3 c = mix(hor, top, pow(h, .55));
+          float s = max(0., dot(normalize(vD), sun)); c += vec3(1., .9, .7) * (pow(s, 600.) * 3. + pow(s, 12.) * .25);
+          c = mix(c, hor * 1.02, smoothstep(.05, -.02, vD.y)); gl_FragColor = vec4(c, 1.); }`,
+    }),
+  );
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  camera.add(sky); // segue la camera
+  scene.add(camera);
+}
+const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x8a7a60, 1.15);
+const sun = new THREE.DirectionalLight(0xfff0d8, 3.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.04;
+const SUN_DIR = new THREE.Vector3(0.5, 0.75, 0.32).normalize();
+scene.add(hemi, sun, sun.target);
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.5, 0.92);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+function resize() {
+  const pad = hasPad ? Math.min(190, Math.max(150, innerHeight * 0.22)) : 0;
+  document.documentElement.style.setProperty('--pad', pad + 'px');
+  const w = innerWidth, h = innerHeight - pad;
+  // massimo ~2 MP di pixel veri (i Retina grandi altrimenti crollano)
+  const dpr = Math.min(devicePixelRatio || 1, Math.sqrt(2.1e6 / (w * h)), 2);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h, false);
+  composer.setPixelRatio(dpr);
+  composer.setSize(w, h);
+  bloom.resolution.set((w * dpr) / 2, (h * dpr) / 2);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
 
 // ---------- mondo ----------
-let builtStage = -1;
-const lastStage = STAGES.length - 1;
-function ensureWorld() {
-  const st = Math.min(s.stage, lastStage);
-  if (st === builtStage) return;
-  world.build({ stage: st, coast: st === lastStage });
-  builtStage = st;
-}
-function worldC() {
-  if (s.stage > lastStage) return 1;
-  const start = s.stage === 0 ? 0 : C_START;
-  return start + (1 - start) * G.stageProgress(s);
-}
-function syncWorld() {
-  ensureWorld();
-  world.setC(worldC());
-  world.setHelpers({ mini: G.owned(s, 'mini'), truck: G.owned(s, 'camion'), drone: G.owned(s, 'droni') });
-  world.setGear({ solar: G.has(s, 'sole1'), vac: G.owned(s, 'aspira') > 0, sprout: G.stagesDone(s) >= 1, boat: s.boat });
+const field = new Field();
+const terrain = createTerrain(field);
+scene.add(terrain.group);
+const view = createTrashView(field, low);
+scene.add(view.root);
+const nature = createNature(field, low);
+scene.add(nature.root);
+const home = buildHome();
+home.position.y = groundY(0, 0);
+scene.add(home);
+let fence: THREE.Object3D | null = null;
+let fenceOpen = -1;
+function syncFence() {
+  const open = G.zonesOpen(field);
+  if (open === fenceOpen) return;
+  fenceOpen = open;
+  if (fence) scene.remove(fence);
+  fence = open < ZONES.length ? buildFence(ZONES[open - 1].r, ZONES[open].name, ZONES[open - 1].name, ZONES[open].unlock) : null;
+  if (fence) scene.add(fence);
 }
 
-const desktop = () => innerWidth >= 900;
-function layout() {
-  const w = innerWidth, h = innerHeight;
-  if (desktop()) world.resize(w, h, 190, 0);
-  else world.resize(w, h, 0, sheet.classList.contains('closed') ? 0 : sheet.getBoundingClientRect().height * 0.42);
-}
-addEventListener('resize', layout);
+// ---------- stato ----------
+let s: G.State = G.fresh();
 
-// ---------- feedback ----------
+// ---------- Bidino ----------
+const bidino = makeBidino();
+scene.add(bidino.group);
+let toolModel: ReturnType<typeof makeTool> | null = null;
+let toolId = '';
+function equip() {
+  if (toolId === s.tool) return;
+  toolId = s.tool;
+  if (toolModel) toolModel.group.removeFromParent();
+  toolModel = makeTool(s.tool);
+  if (toolModel.mount === 'ride') {
+    scene.add(toolModel.group);
+    bidino.group.removeFromParent();
+    (toolModel.seat || toolModel.group).add(bidino.group);
+    bidino.group.position.set(0, 0, 0);
+    bidino.group.rotation.set(0, 0, 0);
+  } else {
+    if (bidino.group.parent !== scene) {
+      scene.add(bidino.group);
+    }
+    bidino.hand.add(toolModel.group);
+  }
+  renderToolCard();
+}
+const P = { x: 0, z: 6, h: Math.PI, vx: 0, vz: 0, speed: 0 };
+const root = () => (toolModel?.mount === 'ride' ? toolModel.group : bidino.group);
+
+// ---------- camera ----------
+const cam = { yaw: 0, pitch: 0.42, dist: 7, lift: 0, dragAt: -10, target: new THREE.Vector3() };
+
+// ---------- input ----------
+const keys = new Set<string>();
+let mouseSuck = false, keySuck = false, padSuck = false;
+const joy = { x: 0, y: 0 };
+addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === ' ') {
+    keySuck = true;
+    e.preventDefault();
+  }
+  if (k === 'b' || k === 'tab') {
+    e.preventDefault();
+    toggleShop();
+  }
+  if (k === 'escape') closeShop();
+  if (k === 'm') muteBtn();
+});
+addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  keys.delete(k);
+  if (k === ' ') keySuck = false;
+});
+addEventListener('blur', () => {
+  keys.clear();
+  keySuck = mouseSuck = false;
+});
+let drag: { id: number; x: number; y: number; moved: number } | null = null;
+canvas.addEventListener('pointerdown', (e) => {
+  initAudio();
+  canvas.setPointerCapture(e.pointerId);
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+  if (!hasPad && e.button === 0) mouseSuck = true;
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag || drag.id !== e.pointerId) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  cam.yaw -= dx * 0.0055;
+  cam.pitch = Math.min(1.25, Math.max(0.12, cam.pitch + dy * 0.004));
+  cam.dragAt = now;
+});
+const endDrag = (e: PointerEvent) => {
+  if (drag?.id === e.pointerId) drag = null;
+  mouseSuck = false;
+};
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zoom = Math.min(2.2, Math.max(0.55, zoom * (1 + Math.sign(e.deltaY) * 0.1)));
+}, { passive: false });
+let zoom = 1;
+
+if (hasPad) {
+  $('pad').hidden = false;
+  $('help').hidden = true;
+  $('dock').hidden = true;
+  const joyEl = $('joy'), knob = $('knob');
+  let jid = -1;
+  const setJoy = (e: PointerEvent) => {
+    const r = joyEl.getBoundingClientRect();
+    let x = (e.clientX - (r.left + r.width / 2)) / (r.width / 2), y = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
+    const l = Math.hypot(x, y);
+    if (l > 1) {
+      x /= l;
+      y /= l;
+    }
+    joy.x = Math.abs(x) < 0.12 ? 0 : x;
+    joy.y = Math.abs(y) < 0.12 ? 0 : y;
+    knob.style.transform = `translate(${x * 36}px, ${y * 36}px)`;
+  };
+  joyEl.addEventListener('pointerdown', (e) => {
+    initAudio();
+    jid = e.pointerId;
+    joyEl.setPointerCapture(e.pointerId);
+    setJoy(e);
+  });
+  joyEl.addEventListener('pointermove', (e) => e.pointerId === jid && setJoy(e));
+  const joyEnd = (e: PointerEvent) => {
+    if (e.pointerId !== jid) return;
+    jid = -1;
+    joy.x = joy.y = 0;
+    knob.style.transform = '';
+  };
+  joyEl.addEventListener('pointerup', joyEnd);
+  joyEl.addEventListener('pointercancel', joyEnd);
+  const sb = $('suckBtn');
+  sb.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    initAudio();
+    padSuck = !padSuck;
+    sb.setAttribute('aria-pressed', String(padSuck));
+  });
+  $('shopBtnM').addEventListener('click', () => toggleShop());
+  resize();
+}
+$('shopBtn').addEventListener('click', () => toggleShop());
+const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
+
+// ---------- volo dei rifiuti verso il bocchettone ----------
+type Flyer = { mesh: THREE.Mesh; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number };
+const flyers: Flyer[] = [];
+const flyerPool = new Map<number, THREE.Mesh[]>();
+function getMesh(kind: number) {
+  const pool = flyerPool.get(kind) || [];
+  const m = pool.pop() || new THREE.Mesh(trashGeometry(TRASH[kind].id), trashMaterial);
+  m.castShadow = true;
+  scene.add(m);
+  return m;
+}
+function freeMesh(kind: number, m: THREE.Mesh) {
+  scene.remove(m);
+  let pool = flyerPool.get(kind);
+  if (!pool) flyerPool.set(kind, (pool = []));
+  pool.push(m);
+}
+const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
+function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number) {
+  const t = TRASH[it.kind];
+  if (!field.remove(it.id, it)) return;
+  view.hide(it.id);
+  if (it.id >= BIG_BASE) terrain.bigGone(it.id - BIG_BASE);
+  const m = getMesh(it.kind);
+  itemMatrix(it, _m4).decompose(m.position, m.quaternion, m.scale);
+  const d = m.position.distanceTo(to());
+  flyers.push({
+    mesh: m, kind: it.kind, kg: t.kg, t: 0, pull: Math.min(4, t.kg / Math.max(0.01, pullKgS)) * (t.tier <= 1 ? 0 : 1), dur: 0.28 + 0.4 * Math.min(1, d / Math.max(2, radius)) + t.tier * 0.06,
+    from: m.position.clone(), to, spin: new THREE.Vector3(hash(it.id, 90) - 0.5, hash(it.id, 91) - 0.5, hash(it.id, 92) - 0.5).multiplyScalar(14 / (1 + t.tier)),
+    q0: m.quaternion.clone(), s0: m.scale.x, by, id: it.id,
+  });
+  dust(m.position, 0.4 + t.size * 0.8, 3);
+}
+const easeIn = (x: number) => x * x * x;
+function updateFlyers(dt: number) {
+  for (let i = flyers.length - 1; i >= 0; i--) {
+    const f = flyers[i];
+    f.t += dt;
+    const target = f.to();
+    if (f.t < f.pull) {
+      // si stacca: trema e si solleva un poco
+      const k = f.t / f.pull;
+      f.mesh.position.copy(f.from);
+      f.mesh.position.y += k * k * 0.4 * (1 + TRASH[f.kind].size * 0.3);
+      f.mesh.position.x += Math.sin(f.t * 60) * 0.03 * (1 + k * 2);
+      f.mesh.position.z += Math.cos(f.t * 53) * 0.03 * (1 + k * 2);
+      continue;
+    }
+    const k = Math.min(1, (f.t - f.pull) / f.dur);
+    const e = easeIn(k) * 0.85 + k * 0.15;
+    // arco: prima si alza, poi infila il bocchettone
+    _v.lerpVectors(f.from, target, e);
+    _v.y += Math.sin(k * Math.PI) * (0.6 + f.from.distanceTo(target) * 0.12);
+    f.mesh.position.copy(_v);
+    _q.setFromEuler(new THREE.Euler(f.spin.x * f.t, f.spin.y * f.t, f.spin.z * f.t));
+    f.mesh.quaternion.copy(f.q0).multiply(_q);
+    // stiramento verso la fine, poi sparisce dentro
+    const sq = 1 - Math.pow(k, 4) * 0.92;
+    f.mesh.scale.set(f.s0 * sq, f.s0 * sq * (1 + k * 0.6), f.s0 * sq);
+    if (k >= 1) {
+      flyers.splice(i, 1);
+      freeMesh(f.kind, f.mesh);
+      arrive(f);
+    }
+  }
+}
+
+// ---------- fx: sbuffi di polvere ----------
+const PUFFS = 220;
+const puffMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 1), new THREE.MeshStandardMaterial({ color: 0xd8cdb8, roughness: 1, transparent: true, opacity: 0.75, depthWrite: false }), PUFFS);
+puffMesh.frustumCulled = false;
+puffMesh.count = PUFFS;
+scene.add(puffMesh);
+const puffs = Array.from({ length: PUFFS }, () => ({ t: 9, life: 1, p: new THREE.Vector3(), v: new THREE.Vector3(), s: 1 }));
+let puffI = 0;
+function dust(p: THREE.Vector3, size: number, n: number) {
+  for (let i = 0; i < n; i++) {
+    const o = puffs[puffI++ % PUFFS];
+    o.t = 0;
+    o.life = 0.5 + Math.random() * 0.5;
+    o.p.copy(p);
+    o.v.set((Math.random() - 0.5) * 2, 0.6 + Math.random() * 1.2, (Math.random() - 0.5) * 2).multiplyScalar(size);
+    o.s = size * (0.4 + Math.random() * 0.5);
+  }
+}
+function updatePuffs(dt: number) {
+  for (let i = 0; i < PUFFS; i++) {
+    const o = puffs[i];
+    if (o.t > o.life) {
+      puffMesh.setMatrixAt(i, _m4.makeScale(0, 0, 0));
+      continue;
+    }
+    o.t += dt;
+    o.p.addScaledVector(o.v, dt);
+    o.v.multiplyScalar(1 - dt * 2);
+    const k = o.t / o.life;
+    _sc.setScalar(o.s * (0.5 + k) * (1 - k * k));
+    puffMesh.setMatrixAt(i, _m4.compose(o.p, _q.identity(), _sc));
+  }
+  puffMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- arrivo nel bocchettone: soldi, suoni, scritte ----------
+let gainAcc = 0, gainAt = 0;
+function arrive(f: Flyer) {
+  const t = TRASH[f.kind];
+  G.earn(s, f.kg);
+  const nz = f.to();
+  dust(nz, 0.25 + t.tier * 0.12, 2);
+  if (f.by === 'me') {
+    sfx.pop(t.tier);
+    toolKick = Math.min(1, toolKick + 0.25 + t.tier * 0.1);
+    gainAcc += f.kg * G.creditMult(s);
+    const first = !s.seen.includes(t.id);
+    if (first) s.seen.push(t.id);
+    if (t.tier >= 4 || first) bigCard(t.name, f.kg * G.creditMult(s), first);
+    if (t.tier >= 4) {
+      sfx.bigOne();
+      shake = Math.min(1, shake + 0.15 * (t.tier - 2));
+    }
+  } else if (Math.hypot(nz.x - P.x, nz.z - P.z) < 30) sfx.pop(Math.min(6, t.tier + 1));
+}
+let toolKick = 0, shake = 0;
+
+// ---------- robot ----------
+type Robo = { model: ReturnType<typeof makeRobot>; bot: Bot; zone: number; x: number; z: number; h: number; budget: number; rate: number; target: Item | null; wander: [number, number] | null; stuck: number; v: number };
+let robos: Robo[] = [];
+let crewKey = '';
+function syncRobots(force = false) {
+  const zHere = Math.max(0, zoneAt(P.x, P.z));
+  const cr = G.crews(s, field).filter((c) => c.zone === zHere);
+  const key = zHere + '|' + cr.map((c) => `${c.bot.id}:${c.n}:${c.rate.toFixed(3)}`).join(',');
+  if (key === crewKey && !force) return;
+  crewKey = key;
+  const old = robos;
+  robos = [];
+  for (const c of cr) {
+    const show = c.bot.id === 'droni' || c.bot.id === 'dirigibile' ? 1 : Math.min(c.n, 3);
+    for (let i = 0; i < show; i++) {
+      const prev = old.find((r) => r.bot.id === c.bot.id && !robos.includes(r));
+      if (prev) {
+        old.splice(old.indexOf(prev), 1);
+        prev.rate = c.rate / show;
+        prev.zone = c.zone;
+        robos.push(prev);
+        continue;
+      }
+      const model = makeRobot(c.bot.id);
+      scene.add(model.group);
+      // nasce vicino a Bidino, dentro la zona
+      const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 25;
+      let x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+      if (zoneAt(x, z) !== c.zone) {
+        x = P.x;
+        z = P.z;
+      }
+      robos.push({ model, bot: c.bot, zone: c.zone, x, z, h: a, budget: 0, rate: c.rate / show, target: null, wander: null, stuck: 0, v: 0 });
+    }
+  }
+  for (const r of old) scene.remove(r.model.group);
+}
+const _it = {} as Item;
+function updateRobots(dt: number) {
+  for (const r of robos) {
+    r.budget += r.rate * dt;
+    const R = 1.2 + r.bot.tier * 0.9 + (r.model.hover ? 6 : 0);
+    // trova il prossimo rifiuto aspirabile vicino
+    if (!r.target || field.isRemoved(r.target.id)) {
+      r.target = null;
+      let best = 1e9;
+      for (const rad of [12, 30]) {
+        field.near(r.x, r.z, rad, (it) => {
+          if (TRASH[it.kind].tier > r.bot.tier || zoneAt(it.x, it.z) !== r.zone) return;
+          const d = Math.hypot(it.x - r.x, it.z - r.z);
+          if (d < best) {
+            best = d;
+            r.target = { ...it };
+          }
+        });
+        if (r.target) break;
+      }
+    }
+    let tx: number, tz: number;
+    if (r.target) {
+      tx = r.target.x;
+      tz = r.target.z;
+    } else {
+      if (!r.wander || Math.hypot(r.wander[0] - r.x, r.wander[1] - r.z) < 3) {
+        const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 40;
+        r.wander = [r.x + Math.cos(a) * d, r.z + Math.sin(a) * d];
+        if (zoneAt(r.wander[0], r.wander[1]) !== r.zone) r.wander = [P.x + (Math.random() - 0.5) * 30, P.z + (Math.random() - 0.5) * 30];
+      }
+      [tx, tz] = r.wander;
+    }
+    const dx = tx - r.x, dz = tz - r.z, d = Math.hypot(dx, dz);
+    const want = Math.atan2(dx, dz);
+    let dh = want - r.h;
+    dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    r.h += dh * Math.min(1, dt * 3);
+    const go = d > R * 0.6 ? r.bot.speed * (1 - Math.min(0.8, Math.abs(dh))) : 0;
+    r.v += (go - r.v) * Math.min(1, dt * 3);
+    r.x += Math.sin(r.h) * r.v * dt;
+    r.z += Math.cos(r.h) * r.v * dt;
+    // aspira tutto ciò che ha a portata, finché ha "budget"
+    let suckNow = false;
+    if (r.budget > 0) {
+      const inFlight = flyers.filter((f) => f.by === r).length;
+      let room = 3 + r.bot.tier * 2 - inFlight;
+      if (room > 0)
+        field.near(r.x + Math.sin(r.h) * R * 0.5, r.z + Math.cos(r.h) * R * 0.5, R, (it) => {
+          if (room <= 0 || r.budget <= 0) return;
+          const t = TRASH[it.kind];
+          if (t.tier > r.bot.tier || zoneAt(it.x, it.z) !== r.zone) return;
+          Object.assign(_it, it);
+          r.budget -= t.kg;
+          room--;
+          suckNow = true;
+          const nz = r.model.nozzle;
+          launch(_it, r, () => nz.getWorldPosition(new THREE.Vector3()), t.kg * 3, R);
+        });
+      // robot troppo veloci per muoversi davvero: il resto lo puliscono "fuori scena" nella stessa zona
+      if (r.budget > r.rate * 3) {
+        const extra = r.budget - r.rate * 1.5;
+        const got = field.sweep(r.zone, extra, r.bot.tier, abstractItem);
+        G.earn(s, got);
+        r.budget -= extra;
+      }
+    }
+    const y = groundY(r.x, r.z) + (r.model.hover || 0) + (r.model.hover ? Math.sin(now * 1.3 + r.h) * 0.4 : 0);
+    r.model.group.position.set(r.x, y, r.z);
+    r.model.group.rotation.y = r.h;
+    r.model.anim(now, dt, { speed: Math.abs(r.v), sucking: suckNow || r.budget > 0 });
+  }
+}
+/** Un rifiuto tolto "fuori scena" (robot di altre zone, gioco chiuso). */
+function abstractItem(it: Item) {
+  view.hide(it.id);
+  if (it.id >= BIG_BASE) terrain.bigGone(it.id - BIG_BASE);
+}
+
+// ---------- Bidino: movimento e risucchio ----------
+let now = 0;
+const flowLoad = { v: 0 };
+let heavyHintAt = -99;
+function updatePlayer(dt: number) {
+  const g = G.gear(s);
+  let ix = 0, iz = 0;
+  if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+  if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+  if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+  if (keys.has('d') || keys.has('arrowright')) ix += 1;
+  ix += joy.x;
+  iz += joy.y;
+  if (bot.on) [ix, iz] = bot.input();
+  const il = Math.hypot(ix, iz);
+  if (il > 1) {
+    ix /= il;
+    iz /= il;
+  }
+  // relativo alla camera
+  const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  const mx = ix * cy + iz * sy, mz = -ix * sy + iz * cy;
+  const sp = g.speed * (sucking() ? 0.8 : 1);
+  P.vx += (mx * sp - P.vx) * Math.min(1, dt * 8);
+  P.vz += (mz * sp - P.vz) * Math.min(1, dt * 8);
+  let nx = P.x + P.vx * dt, nz = P.z + P.vz * dt;
+  // recinto della prima zona chiusa e bordo del mondo
+  const open = G.zonesOpen(field);
+  const lim = (x: number, z: number) => zoneDist(x, z) < ZONES[open - 1].r - 1.2 && Math.hypot(x, z) < 745;
+  if (!lim(nx, nz)) {
+    if (lim(nx, P.z)) nz = P.z;
+    else if (lim(P.x, nz)) nx = P.x;
+    else {
+      nx = P.x;
+      nz = P.z;
+    }
+  }
+  // non si attraversano gli ingombranti che non si riescono ad aspirare
+  field.near(nx, nz, 2.5, (it) => {
+    const t = TRASH[it.kind];
+    if (t.tier < 4 || t.tier <= g.tier) return;
+    const dx = nx - it.x, dz = nz - it.z, d = Math.hypot(dx, dz), r = t.size * 0.9 + 0.4;
+    if (d < r && d > 1e-3) {
+      nx = it.x + (dx / d) * r;
+      nz = it.z + (dz / d) * r;
+    }
+  });
+  P.x = nx;
+  P.z = nz;
+  P.speed = Math.hypot(P.vx, P.vz);
+  // direzione: dove va; mentre aspira col mouse guarda dove guarda la camera (mira)
+  let want = P.h;
+  if (P.speed > 0.3) want = Math.atan2(P.vx, P.vz);
+  if (!hasPad && (mouseSuck || keySuck) && !bot.on) want = cam.yaw + Math.PI;
+  let dh = want - P.h;
+  dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+  P.h += dh * Math.min(1, dt * 10);
+  const rt = root();
+  rt.position.set(P.x, groundY(P.x, P.z), P.z);
+  rt.rotation.y = P.h;
+
+  // risucchio
+  const on = sucking();
+  let mine = 0;
+  for (const f of flyers) if (f.by === 'me') mine++;
+  if (on && toolModel) {
+    const cx = P.x + Math.sin(P.h) * g.radius * 0.45, cz = P.z + Math.cos(P.h) * g.radius * 0.45;
+    const cand: Item[] = [];
+    let heavy: Item | null = null;
+    field.near(cx, cz, g.radius, (it) => {
+      const d = Math.hypot(it.x - cx, it.z - cz);
+      if (d > g.radius + TRASH[it.kind].size * 0.5) return;
+      if (TRASH[it.kind].tier > g.tier) {
+        if (!heavy) heavy = { ...it };
+        return;
+      }
+      cand.push({ ...it });
+    });
+    cand.sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
+    let room = g.flow - mine;
+    const nz = toolModel.nozzle;
+    const to = () => nz.getWorldPosition(new THREE.Vector3());
+    for (const it of cand) {
+      if (room <= 0) break;
+      launch(it, 'me', to, g.pull, g.radius);
+      room--;
+    }
+    if (heavy && !cand.length && now - heavyHintAt > 6) {
+      heavyHintAt = now;
+      const need = TOOLS.find((t) => t.tier >= TRASH[(heavy as Item).kind].tier);
+      toast(`${TRASH[(heavy as Item).kind].name}: troppo pesante. Serve ${need ? need.name : 'un attrezzo più forte'}.`);
+    }
+  }
+  flowLoad.v += ((mine / Math.max(1, g.flow)) - flowLoad.v) * Math.min(1, dt * 6);
+  setSuck(on, flowLoad.v, Math.min(1, TOOLS.findIndex((t) => t.id === s.tool) / (TOOLS.length - 1)));
+  toolKick *= Math.exp(-dt * 8);
+  const riding = toolModel?.mount === 'ride';
+  bidino.anim(now, dt, { speed: P.speed, sucking: on, riding });
+  toolModel?.anim(now, dt, { speed: P.speed, sucking: on, power: Math.min(1, flowLoad.v + toolKick) });
+}
+
+// ---------- camera ----------
+function updateCamera(dt: number) {
+  const g = G.gear(s);
+  const base = (toolModel?.mount === 'ride' ? 9 : 5.5) + g.radius * 0.7;
+  const dist = base * zoom * (1 + cam.lift * 6);
+  // senza toccare la camera per un po', si rimette dietro a Bidino quando cammina
+  if (now - cam.dragAt > 1.5 && P.speed > 1 && !(mouseSuck || keySuck)) {
+    const behind = P.h + Math.PI;
+    let d = behind - cam.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    cam.yaw += d * Math.min(1, dt * 0.8);
+  }
+  const pitch = cam.pitch + cam.lift * (1.2 - cam.pitch);
+  cam.target.lerp(_v.set(P.x, groundY(P.x, P.z) + 1.1 + g.radius * 0.08, P.z), Math.min(1, dt * 10));
+  const cp = Math.cos(pitch);
+  camera.position.set(cam.target.x + Math.sin(cam.yaw) * cp * dist, cam.target.y + Math.sin(pitch) * dist, cam.target.z + Math.cos(cam.yaw) * cp * dist);
+  const gy = groundY(camera.position.x, camera.position.z) + 0.6;
+  if (camera.position.y < gy) camera.position.y = gy;
+  if (shake > 0.001) {
+    camera.position.x += (Math.random() - 0.5) * shake * 0.3;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.3;
+    shake *= Math.exp(-dt * 6);
+  }
+  camera.lookAt(cam.target);
+  // ombre attorno a Bidino, agganciate ai texel (niente tremolio)
+  const half = Math.min(90, 26 + g.radius * 1.6) * (1 + cam.lift * 2);
+  const sc = sun.shadow.camera;
+  if (sc.right !== half) {
+    sc.left = sc.bottom = -half;
+    sc.right = sc.top = half;
+    sc.near = 1;
+    sc.far = 600;
+    sc.updateProjectionMatrix();
+  }
+  const texel = (half * 2) / sun.shadow.mapSize.x;
+  const fx = Math.round(P.x / texel) * texel, fz = Math.round(P.z / texel) * texel;
+  sun.target.position.set(fx, groundY(P.x, P.z), fz);
+  sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 250);
+}
+
+// ---------- autopilota per test e video (?bot) ----------
+const bot = {
+  on: q.has('bot'),
+  a: 0,
+  input(): [number, number] {
+    // spirale larga attorno al rifugio, sempre aspirando
+    this.a += 0.004;
+    const r = 6 + this.a * 4;
+    const tx = Math.cos(this.a * 3) * r, tz = Math.sin(this.a * 3) * r;
+    const dx = tx - P.x, dz = tz - P.z, l = Math.hypot(dx, dz) || 1;
+    // input in coordinate camera
+    const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+    const wx = dx / l, wz = dz / l;
+    return [wx * cy - wz * sy, wx * sy + wz * cy];
+  },
+};
+
+// ---------- HUD ----------
+const floaters = $('floaters');
 function floater(x: number, y: number, text: string, big = false) {
   const el = document.createElement('div');
   el.className = 'fl' + (big ? ' big' : '');
   el.textContent = text;
   el.style.left = x + 'px';
   el.style.top = y + 'px';
-  $('floaters').appendChild(el);
-  setTimeout(() => el.remove(), 950);
+  floaters.appendChild(el);
+  setTimeout(() => el.remove(), 1000);
+}
+let cardEl: HTMLElement | null = null;
+function bigCard(name: string, kg: number, first: boolean) {
+  cardEl?.remove();
+  const el = document.createElement('div');
+  el.className = 'card-pop';
+  el.innerHTML = `${first ? '<div class="n">NUOVO</div>' : ''}<div class="t"></div><div class="k"></div>`;
+  (el.querySelector('.t') as HTMLElement).textContent = name;
+  (el.querySelector('.k') as HTMLElement).textContent = '+' + fmtKg(kg);
+  document.body.appendChild(el);
+  cardEl = el;
+  setTimeout(() => el.remove(), 2200);
 }
 function toast(text: string) {
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = text;
   $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), 3400);
 }
-const modalQueue: { eyebrow: string; title: string; big?: string; text: string; ok?: string }[] = [];
-function modal(m: (typeof modalQueue)[number]) {
-  modalQueue.push(m);
-  if (modalQueue.length === 1) showModal();
+const modalQ: { eyebrow: string; title: string; big?: string; text: string; ok?: string; then?: () => void }[] = [];
+function modal(m: (typeof modalQ)[number]) {
+  modalQ.push(m);
+  if (modalQ.length === 1) showModal();
 }
 function showModal() {
-  const m = modalQueue[0];
+  const m = modalQ[0];
   if (!m) return;
   $('mEyebrow').textContent = m.eyebrow;
   $('mTitle').textContent = m.title;
@@ -74,381 +694,543 @@ function showModal() {
   $('modal').hidden = false;
 }
 $('mOk').addEventListener('click', () => {
-  modalQueue.shift();
+  const m = modalQ.shift();
   $('modal').hidden = true;
+  m?.then?.();
   showModal();
 });
+function muteBtn() {
+  toggleMute();
+  $('mute').setAttribute('aria-pressed', String(isMuted()));
+  $('mute').textContent = isMuted() ? 'Muto' : 'Audio';
+}
+$('mute').addEventListener('click', muteBtn);
+$('mute').setAttribute('aria-pressed', String(isMuted()));
+$('mute').textContent = isMuted() ? 'Muto' : 'Audio';
 
-function regionsReborn(list: number[]) {
-  for (const i of list) {
-    const next = STAGES[i + 1];
-    modal({
-      eyebrow: 'Regione rinata',
-      title: `${STAGES[i].name} è rinata!`,
-      big: `+${Math.round(STAGE_BONUS * 100)}% a tutta la raccolta`,
-      text: next ? `Adesso tocca a ${next.name.toLowerCase()}. ${next.blurb}` : 'Tutta la terraferma è rinata. Per andare oltre serve una barca.',
-    });
+const TOOL_IC = ['1', '2', '3', '4', '5', '6', '∞'];
+function renderToolCard() {
+  const i = TOOLS.findIndex((t) => t.id === s.tool), g = G.gear(s);
+  $('toolIc').textContent = TOOL_IC[i] || '1';
+  $('toolName').textContent = TOOLS[i].name;
+  $('toolStats').textContent = `forza ${g.tier} · portata ${g.radius.toFixed(1)} m`;
+}
+let lastZone = -2;
+function hud() {
+  const left = field.total0 - field.cleanedKg();
+  $('left').textContent = fmtKg(Math.max(0, left));
+  $('worldPct').textContent = `pulito ${fmtPct(field.cleanedKg() / field.total0)} · ${fmtKg(s.total)} raccolti`;
+  const z = Math.max(0, zoneAt(P.x, P.z));
+  if (z !== lastZone) {
+    lastZone = z;
+    $('zName').textContent = ZONES[z].name;
   }
-  if (list.length) {
-    sfx.reborn();
-    syncWorld();
-    renderStages();
-  }
+  const pct = field.zonePct(z);
+  $('zBar').style.width = (pct * 100).toFixed(2) + '%';
+  $('zKg').textContent = `${fmtKg(field.zoneKg[z])} / ${fmtKg(field.zoneKg0[z])}`;
+  $('zPct').textContent = fmtPct(pct);
+  $('cash').textContent = fmtKg(s.kg);
+  const ar = G.autoRate(s, field);
+  $('rate').textContent = ar > 0 ? `robot +${fmtKg(ar)}/s` : '';
+  $('shopBtn').classList.toggle('dot', affordable());
+  $('shopBtnM').classList.toggle('dot', affordable());
+  if (!$('shop').hidden) renderShop(false);
+}
+function affordable() {
+  const nextTool = TOOLS.find((t) => !s.tools.includes(t.id));
+  if (nextTool && s.kg >= nextTool.cost) return true;
+  if (TRACKS.some((tr) => G.trackLv(s, tr.id) < tr.max && s.kg >= G.trackCost(s, tr))) return true;
+  return false;
 }
 
-// ---------- tocco ----------
-let down: { x: number; y: number; moved: boolean } | null = null;
-let tapsSinceStart = 0;
-canvas.addEventListener('pointerdown', (e) => {
-  down = { x: e.clientX, y: e.clientY, moved: false };
-  canvas.setPointerCapture(e.pointerId);
-});
-canvas.addEventListener('pointermove', (e) => {
-  if (!down) return;
-  const dx = e.clientX - down.x;
-  if (!down.moved && Math.abs(dx) + Math.abs(e.clientY - down.y) > 10) down.moved = true;
-  if (down.moved) {
-    world.rotate(dx);
-    down.x = e.clientX;
-    down.y = e.clientY;
-  }
-});
-canvas.addEventListener('pointerup', (e) => {
-  if (down && !down.moved) collect(e.clientX, e.clientY);
-  down = null;
-});
-function collect(x: number, y: number) {
-  if (world.tapTreasure(x, y)) {
-    const v = G.treasureValue(s);
-    s.treasures++;
-    regionsReborn(G.gain(s, v));
-    sfx.treasure();
-    floater(x, y, `Tesoro! +${fmtKg(v)}`, true);
-    toast('Hai trovato un tesoro tra i rifiuti');
+// ---------- shop ----------
+type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'mappa';
+let tab: Tab = 'attrezzi';
+const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['mappa', 'Mappa']];
+function toggleShop() {
+  if ($('shop').hidden) openShop();
+  else closeShop();
+}
+function openShop() {
+  $('shop').hidden = false;
+  mouseSuck = keySuck = false;
+  renderShop(true);
+}
+function closeShop() {
+  $('shop').hidden = true;
+  canvas.focus();
+}
+$('shopClose').addEventListener('click', closeShop);
+$('shop').addEventListener('click', (e) => e.target === $('shop') && closeShop());
+let paneSig = '';
+function renderShop(force: boolean) {
+  $('shopCash').textContent = fmtKg(s.kg);
+  const sig = tab + '|' + JSON.stringify([s.tool, s.tools, s.tracks, s.bots, s.perks, s.zoneSel, G.zonesOpen(field)]) + '|' + Math.floor(Math.log10(s.kg + 1) * 20);
+  if (!force && sig === paneSig) {
+    // aggiorna solo i bottoni (abilitati o no)
+    document.querySelectorAll<HTMLButtonElement>('#pane [data-cost]').forEach((b) => (b.disabled = s.kg < Number(b.dataset.cost)));
+    if (tab === 'mappa') drawMap();
     return;
   }
-  const item = world.tap(x, y);
-  const v = G.tapValue(s) * (item ? 3 : 1);
-  s.taps++;
-  sfx.collect(item);
-  regionsReborn(G.gain(s, v));
-  floater(x, y, `+${fmtKg(v)}`, item);
-  if (++tapsSinceStart === 6) $('hint').hidden = true;
-}
-
-// ---------- pannello ----------
-let tab = 'gens';
-document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) =>
-  b.addEventListener('click', () => {
-    const t = b.dataset.tab!;
-    sfx.tab();
-    if (t === tab && !desktop()) sheet.classList.toggle('closed');
-    else sheet.classList.remove('closed');
-    tab = t;
-    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x === b));
-    (['gens', 'ups', 'world'] as const).forEach((p) => ($(`pane-${p}`).hidden = p !== t));
-    setTimeout(layout, 260);
-    refresh();
-  }),
-);
-
-let buyN: 1 | 10 | 0 = 1; // 0 = massimo
-const genRows: { g: Gen; row: HTMLElement; n: HTMLElement; out: HTMLElement; btn: HTMLButtonElement }[] = [];
-{
-  const pane = $('pane-gens');
-  const seg = document.createElement('div');
-  seg.className = 'seg';
-  ([[1, '×1'], [10, '×10'], [0, 'max']] as const).forEach(([n, label]) => {
+  paneSig = sig;
+  const tabs = $('tabs');
+  tabs.innerHTML = '';
+  for (const [id, label] of TABS) {
     const b = document.createElement('button');
-    b.type = 'button';
+    b.className = 'tab' + (tab === id ? ' on' : '');
     b.textContent = label;
-    b.classList.toggle('on', n === 1);
-    b.addEventListener('click', () => {
-      buyN = n;
-      seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-      refresh();
+    b.onclick = () => {
+      tab = id;
+      sfx.tab();
+      renderShop(true);
+    };
+    tabs.appendChild(b);
+  }
+  const pane = $('pane');
+  pane.innerHTML = '';
+  const row = (o: { pic?: string; title: string; n?: string; desc: string; stat?: string; btn: string; small?: string; cost?: number; dis?: boolean; cls?: string; eq?: boolean; on: () => void }) => {
+    const r = document.createElement('div');
+    r.className = 'row' + (o.cls ? ' ' + o.cls : '');
+    r.innerHTML = `<div class="pic"></div><div><h3><span class="t"></span><span class="n"></span></h3><p></p><div class="st"></div></div><button class="buy"></button>`;
+    if (o.pic) (r.querySelector('.pic') as HTMLElement).style.backgroundImage = `url(${o.pic})`;
+    (r.querySelector('.t') as HTMLElement).textContent = o.title;
+    (r.querySelector('.n') as HTMLElement).textContent = o.n || '';
+    (r.querySelector('p') as HTMLElement).textContent = o.desc;
+    (r.querySelector('.st') as HTMLElement).textContent = o.stat || '';
+    const b = r.querySelector('.buy') as HTMLButtonElement;
+    b.innerHTML = '';
+    b.append(o.btn);
+    if (o.small) {
+      const sm = document.createElement('small');
+      sm.textContent = o.small;
+      b.append(sm);
+    }
+    if (o.cost !== undefined) {
+      b.dataset.cost = String(o.cost);
+      b.disabled = s.kg < o.cost;
+    }
+    if (o.dis) b.disabled = true;
+    if (o.eq) b.classList.add('eq');
+    b.onclick = () => {
+      o.on();
+      renderShop(true);
+      hud();
+    };
+    pane.appendChild(r);
+  };
+  const note = (t: string) => {
+    const p = document.createElement('div');
+    p.className = 'note';
+    p.textContent = t;
+    pane.appendChild(p);
+  };
+  if (tab === 'attrezzi') {
+    note('Ogni attrezzo ha una forza: aspira i rifiuti fino a quella taglia. 1 lattine, 2 sacchi e scatole, 3 gomme e sedie, 4 frigo e divani, 5 auto, 6 container.');
+    TOOLS.forEach((t, i) => {
+      const own = s.tools.includes(t.id), cur = s.tool === t.id;
+      const prevOwned = i === 0 || s.tools.includes(TOOLS[i - 1].id);
+      row({
+        pic: thumb('tool', t.id), title: t.name, n: `forza ${t.tier}`, desc: t.desc, stat: `portata ${t.radius} m · ${t.flow} in volo · ${t.speed} m/s`,
+        btn: cur ? 'In mano' : own ? 'Usa' : fmtKg(t.cost), small: !own ? 'compra' : undefined, cost: own ? undefined : t.cost, dis: cur || (!own && !prevOwned), eq: cur,
+        cls: cur ? 'cur' : !own && !prevOwned ? 'locked' : '',
+        on: () => {
+          const wasOwn = own;
+          if (G.buyTool(s, t)) {
+            wasOwn ? sfx.tab() : sfx.upgrade();
+            equip();
+            if (!wasOwn) toast(`${t.name} in mano!`);
+            save();
+          } else sfx.cantAfford();
+        },
+      });
     });
-    seg.appendChild(b);
-  });
-  pane.appendChild(seg);
-  for (const g of GENS) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<div><h3><span class="n">0</span><span class="nm"></span></h3><p></p><div class="out"></div></div><button class="buy" type="button"></button>`;
-    row.querySelector('.nm')!.textContent = g.name;
-    row.querySelector('p')!.textContent = g.desc;
-    const btn = row.querySelector('button') as HTMLButtonElement;
-    btn.addEventListener('click', () => {
-      const n = buyN === 0 ? G.maxBuy(s, g) : buyN;
-      if (G.buyGen(s, g, n)) {
-        sfx.buy();
-        syncWorld();
-        refresh();
+  } else if (tab === 'potenzia') {
+    note(`Potenziamenti di ${G.tool(s).name}. Cambiando attrezzo ripartono da zero (e costano in proporzione).`);
+    for (const tr of TRACKS) {
+      const lv = G.trackLv(s, tr.id), max = lv >= tr.max, c = G.trackCost(s, tr);
+      row({ title: tr.name, n: `liv. ${lv}`, desc: tr.desc, btn: max ? 'Al massimo' : fmtKg(c), cost: max ? undefined : c, dis: max, on: () => (G.buyTrack(s, tr) ? (sfx.buy(), renderToolCard(), save()) : sfx.cantAfford()) });
+    }
+  } else if (tab === 'robot') {
+    const open = G.zonesOpen(field);
+    if (s.zoneSel >= open) s.zoneSel = open - 1;
+    note('I robot lavorano nella zona che scegli, anche quando il gioco è chiuso (al 60%). Se la zona finisce passano alla prossima.');
+    const zs = document.createElement('div');
+    zs.className = 'zsel';
+    ZONES.forEach((z, i) => {
+      const b = document.createElement('button');
+      b.textContent = `${z.name} ${fmtPct(field.zonePct(i))}`;
+      b.className = s.zoneSel === i ? 'on' : '';
+      b.disabled = i >= open;
+      b.onclick = () => {
+        s.zoneSel = i;
+        renderShop(true);
+      };
+      zs.appendChild(b);
+    });
+    pane.appendChild(zs);
+    BOTS.forEach((b, i) => {
+      const n = G.botCount(s, b.id), here = G.botsIn(s, b.id, s.zoneSel), c = G.botCost(s, b);
+      const seen = n > 0 || s.total >= b.base * 0.3 || i === 0;
+      row({
+        pic: seen ? thumb('robot', b.id) : undefined, title: seen ? b.name : '???', n: n ? `×${n}` : '', desc: seen ? b.desc : 'Raccogli di più per scoprirlo.',
+        stat: seen ? `${fmtKg(G.botRate(s, b))}/s ciascuno · forza ${b.tier} · qui: ${here}` : '', btn: fmtKg(c), small: `in ${ZONES[s.zoneSel].name.replace(/^(Il|La) /, '')}`,
+        cost: c, dis: !seen, cls: seen ? '' : 'locked',
+        on: () => {
+          if (G.buyBot(s, b, s.zoneSel)) {
+            sfx.buy();
+            syncRobots(true);
+            save();
+          } else sfx.cantAfford();
+        },
+      });
+    });
+  } else if (tab === 'bonus') {
+    for (const p of PERKS) {
+      const own = G.hasPerk(s, p.id), open = G.zonesOpen(field) > p.needZone;
+      row({
+        title: open ? p.name : '???', desc: open ? p.desc : `Si sblocca aprendo ${ZONES[p.needZone].name.toLowerCase()}.`, btn: own ? 'Preso' : fmtKg(p.cost), cost: own ? undefined : p.cost, dis: own || !open, eq: own,
+        cls: open ? '' : 'locked', on: () => (G.buyPerk(s, p.id) ? (sfx.upgrade(), save()) : sfx.cantAfford()),
+      });
+    }
+  } else {
+    const cv = document.createElement('canvas');
+    cv.className = 'map';
+    cv.width = cv.height = 460;
+    cv.id = 'map';
+    pane.appendChild(cv);
+    drawMap();
+    ZONES.forEach((z, i) => {
+      const r = document.createElement('div');
+      r.className = 'zrow';
+      const open = G.zoneOpen(field, i);
+      r.innerHTML = `<div><span></span><small></small></div><div class="bar"><i></i></div>`;
+      (r.querySelector('span') as HTMLElement).textContent = `${i + 1}. ${z.name} ${open ? '' : '(chiusa)'}`;
+      (r.querySelector('small') as HTMLElement).textContent = `${fmtKg(field.zoneKg[i])} di ${fmtKg(field.zoneKg0[i])} · ${fmtPct(field.zonePct(i))}`;
+      (r.querySelector('i') as HTMLElement).style.width = (field.zonePct(i) * 100).toFixed(1) + '%';
+      pane.appendChild(r);
+    });
+    note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
+    const reset = document.createElement('button');
+    reset.className = 'ghost warn';
+    reset.textContent = 'Ricomincia da capo';
+    reset.onclick = () => {
+      if (reset.dataset.sure) {
+        G.wipeLocal();
+        s = G.fresh();
+        field.removed.fill(0);
+        field.recount();
+        save(true).then(() => location.reload());
+      } else {
+        reset.dataset.sure = '1';
+        reset.textContent = 'Sicuro? Tocca di nuovo';
       }
-    });
-    pane.appendChild(row);
-    genRows.push({ g, row, n: row.querySelector('.n')!, out: row.querySelector('.out')!, btn });
+    };
+    pane.appendChild(reset);
   }
 }
-
-const upRows: { u: Up; row: HTMLElement; btn: HTMLButtonElement }[] = [];
-{
-  const pane = $('pane-ups');
-  const empty = document.createElement('div');
-  empty.className = 'empty';
-  empty.id = 'upsEmpty';
-  empty.textContent = 'Nessun potenziamento per ora. Continua a raccogliere: ne arrivano di nuovi.';
-  pane.appendChild(empty);
-  for (const u of [...UPS].sort((a, b) => a.cost - b.cost)) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<div><h3></h3><p></p></div><button class="buy" type="button"></button>`;
-    row.querySelector('h3')!.textContent = u.name;
-    row.querySelector('p')!.textContent = u.desc;
-    const btn = row.querySelector('button') as HTMLButtonElement;
-    btn.textContent = fmtKg(u.cost);
-    btn.addEventListener('click', () => {
-      if (G.buyUp(s, u)) {
-        sfx.upgrade();
-        syncWorld();
-        toast(`${u.name}: fatto`);
-        refresh();
+function drawMap() {
+  const cv = document.getElementById('map') as HTMLCanvasElement | null;
+  if (!cv) return;
+  const c = cv.getContext('2d')!, W = cv.width;
+  const img = c.createImageData(N, N);
+  for (let j = 0; j < N; j++)
+    for (let i = 0; i < N; i++) {
+      const cell = j * N + i, o = (j * N + i) * 4;
+      const z = field.cellZone[cell];
+      if (z < 0) {
+        img.data.set([47, 143, 184, 255], o);
+        continue;
       }
-    });
-    pane.appendChild(row);
-    upRows.push({ u, row, btn });
+      const cl = field.cellClean(cell), open = G.zoneOpen(field, z);
+      const dirt = [110, 92, 74], grass = [92, 176, 60];
+      const k = field.cellN0[cell] ? cl : 1;
+      const col = dirt.map((d, n) => d + (grass[n] - d) * k);
+      const f = open ? 1 : 0.55;
+      img.data.set([col[0] * f, col[1] * f, col[2] * f, 255], o);
+    }
+  const tmp = document.createElement('canvas');
+  tmp.width = tmp.height = N;
+  tmp.getContext('2d')!.putImageData(img, 0, 0);
+  c.imageSmoothingEnabled = true;
+  c.drawImage(tmp, 0, 0, W, W);
+  const toPx = (x: number) => ((x + HALF) / WORLD) * W;
+  // robot per zona
+  for (const cr of G.crews(s, field)) {
+    const a = hash(cr.zone, cr.bot.id.length) * 6.28, r = (cr.zone === 0 ? 20 : (ZONES[cr.zone - 1].r + ZONES[cr.zone].r) / 2);
+    c.fillStyle = '#ffcc33';
+    c.strokeStyle = '#1f2430';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(toPx(Math.cos(a) * r), toPx(Math.sin(a) * r), 5, 0, 7);
+    c.fill();
+    c.stroke();
+  }
+  c.fillStyle = '#ff5a4a';
+  c.strokeStyle = '#fff';
+  c.lineWidth = 3;
+  c.beginPath();
+  c.arc(toPx(P.x), toPx(P.z), 7, 0, 7);
+  c.fill();
+  c.stroke();
+}
+
+// ---------- miniature dei modelli per lo shop ----------
+const thumbs = new Map<string, string>();
+let thumbR: THREE.WebGLRenderer | null = null;
+function thumb(kind: 'tool' | 'robot', id: string): string {
+  const key = kind + id;
+  const got = thumbs.get(key);
+  if (got) return got;
+  try {
+    if (!thumbR) {
+      thumbR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      thumbR.setSize(112, 112);
+      thumbR.outputColorSpace = THREE.SRGBColorSpace;
+      thumbR.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    const sc = new THREE.Scene();
+    sc.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 1.6));
+    const dl = new THREE.DirectionalLight(0xffffff, 2.5);
+    dl.position.set(2, 3, 4);
+    sc.add(dl);
+    const obj = kind === 'tool' ? makeTool(id).group : makeRobot(id).group;
+    sc.add(obj);
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+    const r = Math.max(size.x, size.y, size.z);
+    const cm = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
+    cm.position.copy(ctr).add(new THREE.Vector3(0.9, 0.6, 1.2).normalize().multiplyScalar(r * 2.1));
+    cm.lookAt(ctr);
+    thumbR.setClearColor(0xcfe8ff, 1);
+    thumbR.render(sc, cm);
+    const url = thumbR.domElement.toDataURL('image/png');
+    thumbs.set(key, url);
+    return url;
+  } catch {
+    return '';
   }
 }
 
-const worldPane = $('pane-world');
-function renderStages() {
-  worldPane.innerHTML = '';
-  const h = document.createElement('h4');
-  h.textContent = 'Il viaggio';
-  worldPane.appendChild(h);
-  STAGES.forEach((st, i) => {
-    const el = document.createElement('div');
-    const state = i < s.stage ? 'done' : i === s.stage ? 'now' : 'next';
-    el.className = `stage ${state}`;
-    el.innerHTML = `<div class="dot"></div><div><div class="nm"></div><div class="bl"></div></div><div class="st"></div>`;
-    el.querySelector('.dot')!.textContent = state === 'done' ? '✓' : String(i + 1);
-    el.querySelector('.nm')!.textContent = st.name;
-    el.querySelector('.bl')!.textContent = state === 'next' ? 'Ancora sepolta dai rifiuti' : st.blurb;
-    el.querySelector('.st')!.textContent = state === 'done' ? 'rinata' : state === 'now' ? '' : fmtKg(st.kg);
-    if (state === 'now') el.querySelector('.st')!.id = 'stageNowPct';
-    worldPane.appendChild(el);
-  });
-  const sea = document.createElement('div');
-  sea.className = 'row' + (s.stage >= STAGES.length ? '' : ' locked');
-  sea.innerHTML = `<div><h3>La barca</h3><p></p></div><button class="buy" type="button" id="boatBtn"></button>`;
-  sea.querySelector('p')!.textContent = s.boat
-    ? 'Pronta sulla spiaggia. Il mare arriva con il prossimo capitolo.'
-    : 'Il mare è pieno di isole di plastica. Per ripulirlo serve una barca, e si costruisce solo quando tutta la terraferma è rinata.';
-  const bb = sea.querySelector('button') as HTMLButtonElement;
-  bb.hidden = s.boat;
-  bb.textContent = fmtKg(BOAT_COST);
-  bb.addEventListener('click', () => {
-    if (G.buyBoat(s)) {
-      sfx.reborn();
-      syncWorld();
-      renderStages();
-      modal({ eyebrow: 'Fine del primo capitolo', title: 'La barca è pronta', text: 'Bidino la guarda dalla spiaggia. Il mare è il prossimo capitolo: arriva con un aggiornamento. Intanto gli aiutanti continuano a raccogliere.', ok: 'Che bello' });
-    }
-  });
-  worldPane.appendChild(sea);
-  const h2 = document.createElement('h4');
-  h2.textContent = 'Statistiche';
-  worldPane.appendChild(h2);
-  const st = document.createElement('div');
-  st.className = 'stats';
-  st.id = 'stats';
-  worldPane.appendChild(st);
-  const reset = document.createElement('button');
-  reset.className = 'ghost';
-  reset.type = 'button';
-  reset.textContent = 'Ricomincia da zero';
-  let armed = 0;
-  reset.addEventListener('click', () => {
-    if (Date.now() - armed < 4000) {
-      G.wipe();
-      saving = false;
-      location.reload();
-      return;
-    }
-    armed = Date.now();
-    reset.classList.add('warn');
-    reset.textContent = 'Tocca ancora: cancelli tutto';
-    setTimeout(() => {
-      reset.classList.remove('warn');
-      reset.textContent = 'Ricomincia da zero';
-    }, 4000);
-  });
-  worldPane.appendChild(reset);
-}
-
-function refresh() {
-  const r = G.rate(s);
-  $('kg').textContent = fmtKg(s.kg);
-  $('rate').textContent = r > 0 ? `+${fmtKg(r)} al secondo` : 'tocca per raccogliere';
-  const st = STAGES[Math.min(s.stage, lastStage)];
-  const p = G.stageProgress(s);
-  $('rname').textContent = s.stage > lastStage ? 'Terraferma rinata' : st.name;
-  $('rbar').style.width = `${(p * 100).toFixed(2)}%`;
-  $('rpct').textContent = s.stage > lastStage ? 'rinata' : `${Math.floor(p * 100)}% rinata`;
-  $('regionCard').title = `${fmtKg(s.stageKg)} di ${fmtKg(st.kg)}`;
-  $('rvita').innerHTML = `vita <b>+${Math.round(STAGE_BONUS * 100 * G.stagesDone(s))}%</b>`;
-
-  const teaser = GENS.findIndex((_, i) => !G.genVisible(s, i));
-  genRows.forEach((x, i) => {
-    const vis = G.genVisible(s, i);
-    x.row.hidden = !vis && i !== teaser;
-    x.row.classList.toggle('locked', !vis);
-    if (!vis) {
-      x.row.querySelector('.nm')!.textContent = '???';
-      x.row.querySelector('p')!.textContent = 'Raccogli ancora un po’ per scoprirlo.';
-      x.out.textContent = '';
-      x.n.textContent = '';
-      x.btn.disabled = true;
-      x.btn.innerHTML = `${fmtKg(x.g.base)}`;
-      return;
-    }
-    x.row.querySelector('.nm')!.textContent = x.g.name;
-    x.row.querySelector('p')!.textContent = x.g.desc;
-    const own = G.owned(s, x.g.id);
-    x.n.textContent = String(own);
-    const each = x.g.rate * G.genMult(s, x.g.id) * G.globalMult(s);
-    x.out.textContent = own ? `${fmtKg(G.genRate(s, x.g))}/s in tutto · ${fmtKg(each)}/s l’uno` : `${fmtKg(each)}/s l’uno`;
-    const n = buyN === 0 ? Math.max(1, G.maxBuy(s, x.g)) : buyN;
-    const c = G.cost(s, x.g, n);
-    x.btn.disabled = c > s.kg;
-    x.btn.innerHTML = `Compra ${n > 1 ? '×' + n : ''}<small>${fmtKg(c)}</small>`;
-  });
-
-  let avail = 0, affordable = 0;
-  upRows.forEach((x) => {
-    const ok = G.upAvailable(s, x.u);
-    x.row.hidden = !ok;
-    if (ok) {
-      avail++;
-      x.btn.disabled = x.u.cost > s.kg;
-      if (!x.btn.disabled) affordable++;
-    }
-  });
-  $('upsEmpty').hidden = avail > 0;
-  const badge = $('upBadge');
-  badge.hidden = affordable === 0;
-  badge.textContent = String(affordable);
-
-  const now = document.getElementById('stageNowPct');
-  if (now) now.textContent = `${Math.floor(p * 100)}%`;
-  const boatBtn = document.getElementById('boatBtn') as HTMLButtonElement | null;
-  if (boatBtn) boatBtn.disabled = !G.canBoat(s) || s.kg < BOAT_COST;
-  const stats = document.getElementById('stats');
-  if (stats)
-    stats.innerHTML = [
-      ['Raccolti in tutto', fmtKg(s.total)],
-      ['Al secondo', fmtKg(r)],
-      ['Un tocco vale', fmtKg(G.tapValue(s))],
-      ['Tocchi', String(s.taps)],
-      ['Tesori trovati', String(s.treasures)],
-      ['In gioco da', fmtTime((Date.now() - s.started) / 1000)],
-      ['A gioco chiuso', `${Math.round(G.offlineRate(s) * 100)}%`],
-    ]
-      .map(([k, v]) => `<span>${k}</span><b>${v}</b>`)
-      .join('');
-}
-
-// ---------- audio: parte al primo tocco (i browser lo vogliono così), M o il bottone per il muto ----------
-addEventListener('pointerdown', () => initAudio(), { capture: true });
-const muteBtn = $<HTMLButtonElement>('mute');
-const showMute = () => {
-  muteBtn.textContent = isMuted() ? '♪ spento' : '♪';
-  muteBtn.setAttribute('aria-pressed', String(isMuted()));
-};
-muteBtn.addEventListener('click', () => {
-  initAudio();
-  toggleMute();
-  showMute();
-});
-addEventListener('keydown', (e) => {
-  if (e.key === 'm' || e.key === 'M') {
-    initAudio();
-    toggleMute();
-    showMute();
+// ---------- salvataggio ----------
+let saving = false;
+async function save(remote = false, keepalive = false) {
+  G.snapshot(s, field);
+  G.saveLocal(s);
+  if (remote && !saving) {
+    saving = true;
+    await push(JSON.stringify(s), G.autoRate(s, field) * G.offlineRate(s), keepalive);
+    saving = false;
   }
-});
-showMute();
-
-// ---------- tempo, salvataggi, gioco chiuso ----------
-let saving = true;
-const persist = () => saving && G.save(s);
-function welcomeBack(seconds: number) {
-  if (seconds < 30) return;
-  const before = s.stage;
-  const r = G.catchUp(s, seconds);
-  if (r.got <= 0) return;
-  sfx.welcome();
-  modal({
-    eyebrow: 'Bentornato',
-    title: `Sei stato via ${fmtTime(r.seconds)}`,
-    big: `+${fmtKg(r.got)}`,
-    text:
-      `Mentre eri via gli aiutanti hanno continuato a raccogliere${G.offlineRate(s) < 1 ? ' (al 60%: i Turni di notte li portano al 100%)' : ''}.` +
-      (s.stage > before ? ` E nel frattempo ${s.stage - before === 1 ? 'una regione è rinata' : `${s.stage - before} regioni sono rinate`}!` : ''),
-    ok: 'Si riparte',
-  });
-  if (s.stage > before) regionsReborn([]);
 }
-welcomeBack((Date.now() - s.last) / 1000);
-setInterval(persist, 5000);
-addEventListener('pagehide', persist);
+addEventListener('pagehide', () => void save(true, true));
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) persist();
+  if (document.visibilityState === 'hidden') void save(true, true);
+  else if (started) void comeBack();
 });
-renderStages();
-syncWorld();
-layout();
-refresh();
-if (s.taps > 5) $('hint').hidden = true;
+/** Tornato sulla scheda dopo un po': i robot hanno lavorato (orologio locale, il server lo ricontrolla al prossimo avvio). */
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+});
+async function comeBack() {
+  if (!hiddenAt) return;
+  const away = (Date.now() - hiddenAt) / 1000;
+  hiddenAt = 0;
+  if (away > 20) await catchUp(away, false);
+}
 
-let nextTreasure = 40 + Math.random() * 40;
-let clock = 0;
-let lastWall = Date.now();
-let lastUi = 0;
-let lastLife = 0;
-let lastRegionBuild = s.stage;
-function frame(now: number) {
-  const wall = Date.now();
-  let econ = (wall - lastWall) / 1000;
-  lastWall = wall;
-  if (econ > 10) {
-    // la scheda è rimasta in background: conta come gioco chiuso
-    welcomeBack(econ);
-    econ = 0;
+/** Recupero del lavoro dei robot a gioco chiuso, con la barra e il mondo che si pulisce sotto gli occhi. */
+async function catchUp(seconds: number, fromServer: boolean) {
+  seconds = G.catchUpSeconds(seconds);
+  if (seconds < 5 || G.autoRate(s, field) <= 0) return;
+  const factor = G.offlineRate(s);
+  $('away').hidden = false;
+  $('awayTitle').textContent = `I robot hanno lavorato ${fmtTime(seconds)}`;
+  $('awayText').textContent = `${fromServer ? 'Tempo contato dal server' : 'Tempo contato dal telefono'} · a gioco chiuso lavorano al ${Math.round(factor * 100)}%`;
+  cam.lift = 0;
+  const steps = 70;
+  let got = 0;
+  for (let i = 0; i < steps; i++) {
+    got += G.work(s, field, seconds / steps, factor, abstractItem);
+    $('awayKg').textContent = '+' + fmtKg(got * G.creditMult(s));
+    $('awayBar').style.width = ((i + 1) / steps) * 100 + '%';
+    cam.lift = Math.min(1, cam.lift + 0.05);
+    await new Promise((r) => requestAnimationFrame(r));
   }
-  const done = G.gain(s, G.rate(s) * econ);
-  if (done.length) regionsReborn(done);
-  if (s.stage !== lastRegionBuild) {
-    lastRegionBuild = s.stage;
-    syncWorld();
+  sfx.upgrade();
+  await new Promise((r) => setTimeout(r, 1600));
+  $('away').hidden = true;
+  const fall = () => {
+    cam.lift = Math.max(0, cam.lift - 0.04);
+    if (cam.lift > 0) requestAnimationFrame(fall);
+  };
+  fall();
+  checkZones();
+  save(true);
+}
+
+// ---------- zone ----------
+let knownOpen = 1;
+function checkZones() {
+  const open = G.zonesOpen(field);
+  while (knownOpen < open) {
+    const z = ZONES[knownOpen];
+    modal({ eyebrow: 'Nuova zona aperta', title: z.name, big: fmtKg(field.zoneKg0[knownOpen] - field.zoneKg[knownOpen]), text: `${z.blurb} Il recinto è giù: vai!`, ok: 'Andiamo' });
+    sfx.reborn();
+    knownOpen++;
   }
-  world.setC(worldC());
-  if (now - lastLife > 500) {
-    lastLife = now;
-    setLife(worldC());
-  }
-  const dt = Math.min(0.05, econ || 0.016);
-  clock += dt;
-  if (clock > nextTreasure && !world.treasureOn) {
-    world.spawnTreasure(20);
-    sfx.treasureAppear();
-    nextTreasure = clock + G.treasureEvery(s) * (0.7 + Math.random() * 0.6);
-  }
-  world.frame(dt);
-  if (now - lastUi > 150) {
-    lastUi = now;
-    refresh();
-  }
+  syncFence();
+}
+
+// ---------- ciclo ----------
+let started = false, last = performance.now(), hudAt = 0, saveAt = 0, pushAt = 0, workAt = 0, dirtyAt = 0, robotSyncAt = 0;
+function frame(t: number) {
   requestAnimationFrame(frame);
+  let dt = Math.min(0.05, (t - last) / 1000);
+  last = t;
+  if (q.has('freeze')) dt = 0;
+  now += dt;
+  if (started) {
+    s.play += dt;
+    updatePlayer(dt);
+    updateRobots(dt);
+    if (now - robotSyncAt > 1) {
+      robotSyncAt = now;
+      syncRobots();
+    }
+    // robot delle altre zone: lavoro "fuori scena" ogni mezzo secondo
+    if (now - workAt > 0.5) {
+      G.work(s, field, now - workAt, 1, abstractItem, Math.max(0, zoneAt(P.x, P.z)));
+      workAt = now;
+    }
+  } else {
+    bidino.anim(now, dt, { speed: 0, sucking: false, riding: toolModel?.mount === 'ride' });
+    toolModel?.anim(now, dt, { speed: 0, sucking: false, power: 0 });
+  }
+  updateFlyers(dt);
+  updatePuffs(dt);
+  updateCamera(dt);
+  view.update(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7);
+  if (field.dirty.size && now - dirtyAt > 0.2) {
+    dirtyAt = now;
+    terrain.refreshCells(field.dirty);
+    nature.cellsChanged(field.dirty);
+    field.dirty.clear();
+  }
+  nature.update(P.x, P.z, now);
+  terrain.uniforms.uTime.value = now;
+  if (started && now - hudAt > 0.15) {
+    hudAt = now;
+    hud();
+    checkZones();
+    setLife(Math.min(1, field.zonePct(Math.max(0, zoneAt(P.x, P.z))) * 1.1));
+    if (gainAcc > 0 && now - gainAt > 0.3) {
+      gainAt = now;
+      const nz = toolModel?.nozzle.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(P.x, 1, P.z);
+      nz.project(camera);
+      const r = canvas.getBoundingClientRect();
+      floater(r.left + ((nz.x + 1) / 2) * r.width + (Math.random() - 0.5) * 40, r.top + ((1 - nz.y) / 2) * r.height - 30, '+' + fmtKg(gainAcc), gainAcc >= 50);
+      gainAcc = 0;
+    }
+  }
+  if (started && now - saveAt > 12) {
+    saveAt = now;
+    void save(now - pushAt > 40 && (pushAt = now) > 0);
+  }
+  composer.render();
+}
+
+// ---------- avvio ----------
+async function boot() {
+  const local = G.loadLocal();
+  const remote = await pull();
+  let st: G.State | null = local;
+  let away = 0, fromServer = false;
+  if (remote?.data) {
+    try {
+      const r = Object.assign(G.fresh(), JSON.parse(remote.data)) as G.State;
+      if (!st || r.saved > st.saved - 2000) {
+        st = r;
+        away = remote.away;
+        fromServer = true;
+      }
+    } catch {}
+  }
+  if (st && !fromServer) away = (Date.now() - st.saved) / 1000;
+  if (remote && st && fromServer === false && remote.at) {
+    // il locale è più nuovo: il tempo lo conta comunque il server se può (a partire dal suo ultimo salvataggio)
+    away = Math.min(away, remote.away);
+  }
+  if (st) s = st;
+  if (q.has('reset')) {
+    s = G.fresh();
+    away = 0;
+  }
+  if (q.has('give')) s.kg += Number(q.get('give')) || 1e6;
+  if (q.get('tool')) {
+    const t = TOOLS.find((x) => x.id === q.get('tool'));
+    if (t) {
+      if (!s.tools.includes(t.id)) s.tools.push(t.id);
+      s.tool = t.id;
+    }
+  }
+  if (q.get('away')) away = Number(q.get('away'));
+  if (s.field) field.decode(s.field);
+  if (q.get('clean')) {
+    // test: pulisci le prime zone (es. ?clean=2)
+    const n = Number(q.get('clean'));
+    for (let z = 0; z < n; z++) field.sweep(z, 1e12, 6);
+  }
+  if (q.get('bots')) {
+    // test: ?bots=rumba:3,camion:1
+    for (const p of q.get('bots')!.split(',')) {
+      const [id, n] = p.split(':');
+      const arr = (s.bots[id] ||= []);
+      arr[s.zoneSel] = (arr[s.zoneSel] || 0) + Number(n || 1);
+    }
+  }
+  P.x = s.pos[0];
+  P.z = s.pos[1];
+  P.h = s.pos[2];
+  if (q.get('at')) {
+    const [x, z] = q.get('at')!.split(',').map(Number);
+    P.x = x;
+    P.z = z;
+  }
+  cam.yaw = P.h + Math.PI;
+  knownOpen = G.zonesOpen(field);
+  terrain.refreshAll();
+  field.dirty.clear();
+  equip();
+  syncFence();
+  cam.target.set(P.x, groundY(P.x, P.z) + 1, P.z);
+  updateCamera(0);
+  view.warm(P.x, P.z);
+  hud();
+  renderToolCard();
+  const play = $<HTMLButtonElement>('play');
+  play.disabled = false;
+  play.textContent = s.total > 0 ? 'Continua' : 'Gioca';
+  $('loading').textContent = s.total > 0 ? `${fmtKg(s.total)} raccolti finora` : 'mouse e WASD, o il pad sul telefono';
+  const go = async () => {
+    initAudio();
+    $('title').hidden = true;
+    started = true;
+    workAt = now;
+    canvas.focus();
+    if (away > 5) await catchUp(away, fromServer);
+    if (s.total === 0) toast('Tieni premuto per aspirare. Comincia dalle lattine!');
+  };
+  play.onclick = go;
+  if (q.has('play') || q.has('bot')) go();
+  setInterval(() => {
+    s.pos = [P.x, P.z, P.h];
+  }, 1000);
 }
 requestAnimationFrame(frame);
+void boot();
+
+// per i test headless
+(window as any).tm = {
+  get s() { return s; }, field, P, G, cam, save, flyers, robos: () => robos,
+};

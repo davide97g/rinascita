@@ -1,83 +1,114 @@
-// Contenuti di gioco: automazioni, potenziamenti, regioni. Tutte le quantità sono in kg.
+// Trash-Me: contenuti ed economia. Quantità in kg; i kg raccolti sono anche la moneta dello shop.
 
-export type Gen = { id: string; name: string; desc: string; base: number; rate: number };
+/** Forza minima per aspirare un rifiuto: 1 lattine … 6 container. */
+export type Tier = 1 | 2 | 3 | 4 | 5 | 6;
 
-/** Automazioni: raccolgono da sole, anche a gioco chiuso. Costo = base * 1.15^posseduti. */
-export const GENS: Gen[] = [
-  { id: 'mini', name: 'Bidini', desc: 'Piccoli robot aiutanti, un sacchetto alla volta.', base: 15, rate: 0.1 },
-  { id: 'aspira', name: 'Aspiratutto', desc: 'Aspirapolvere da giardino, molto truccati.', base: 110, rate: 1 },
-  { id: 'carrello', name: 'Carrelli', desc: 'I Bidini li trainano pieni di cubi riciclati.', base: 1200, rate: 8 },
-  { id: 'compatta', name: 'Compattatori', desc: 'Schiacciano tutto in cubi ordinati.', base: 13000, rate: 47 },
-  { id: 'camion', name: 'Camion verdi', desc: 'Girano la zona e caricano tonnellate.', base: 150000, rate: 260 },
-  { id: 'nastro', name: 'Nastri trasportatori', desc: 'Chilometri di nastri verso il riciclo.', base: 1.8e6, rate: 1400 },
-  { id: 'fabbrica', name: 'Fabbriche di riciclo', desc: 'Le vecchie fabbriche, convertite.', base: 2.4e7, rate: 7800 },
-  { id: 'droni', name: 'Sciami di droni', desc: 'Migliaia di droni che raccolgono dall’alto.', base: 3.3e8, rate: 44000 },
-  { id: 'treno', name: 'Treni spazzini', desc: 'Intere linee ferroviarie al servizio della pulizia.', base: 5e9, rate: 2.6e5 },
-  { id: 'citta', name: 'Città-robot', desc: 'Città che camminano e riciclano tutto ciò che toccano.', base: 8e10, rate: 1.6e6 },
+export type TrashKind = {
+  id: string;
+  name: string; // come appare nel gioco ("Distributore Moca Mola")
+  tier: Tier;
+  kg: number;
+  size: number; // raggio d'ingombro in metri (spaziatura, presa)
+  w: [number, number, number, number, number, number]; // peso di comparsa per zona 0..5
+};
+
+// Marchi finti (parodie): il nome sull'etichetta del modello. Mai loghi veri.
+export const TRASH: TrashKind[] = [
+  // tier 1: minuzie
+  { id: 'lattina', name: 'Lattina Moca Mola', tier: 1, kg: 0.02, size: 0.12, w: [10, 8, 6, 5, 4, 3] },
+  { id: 'lattina2', name: 'Lattina Red Bue', tier: 1, kg: 0.02, size: 0.12, w: [6, 6, 5, 4, 3, 3] },
+  { id: 'bottiglia', name: 'Bottiglia Moca Mola', tier: 1, kg: 0.05, size: 0.2, w: [9, 8, 6, 5, 4, 5] },
+  { id: 'bottiglia2', name: "Acqua Sant'Anza", tier: 1, kg: 0.03, size: 0.18, w: [6, 6, 5, 4, 4, 6] },
+  { id: 'patatine', name: "Patatine Loy's", tier: 1, kg: 0.02, size: 0.16, w: [7, 6, 5, 3, 3, 2] },
+  { id: 'bicchiere', name: 'Bibitone McDonaldo', tier: 1, kg: 0.03, size: 0.12, w: [6, 6, 5, 4, 3, 3] },
+  // tier 2: piccoli
+  { id: 'pizza', name: 'Cartone Pizza Bella', tier: 2, kg: 0.3, size: 0.3, w: [3, 5, 5, 4, 3, 2] },
+  { id: 'prongles', name: 'Tubo Prongles', tier: 2, kg: 0.2, size: 0.15, w: [3, 4, 4, 3, 2, 2] },
+  { id: 'nutolla', name: 'Barattolo Nutolla', tier: 2, kg: 0.4, size: 0.12, w: [2, 3, 3, 3, 2, 2] },
+  { id: 'pacco', name: 'Pacco Amazzone', tier: 2, kg: 1, size: 0.35, w: [2, 5, 6, 5, 4, 3] },
+  { id: 'sacco', name: 'Sacco nero', tier: 2, kg: 2.5, size: 0.4, w: [2, 6, 6, 6, 5, 4] },
+  { id: 'scarpa', name: 'Scarpa Naik', tier: 2, kg: 0.8, size: 0.2, w: [1, 3, 3, 3, 2, 3] },
+  // tier 3: medi
+  { id: 'gomma', name: 'Gomma Pirello', tier: 3, kg: 9, size: 0.45, w: [0, 3, 4, 5, 5, 3] },
+  { id: 'cassa', name: 'Cassa Perone', tier: 3, kg: 6, size: 0.35, w: [0, 2, 3, 3, 3, 2] },
+  { id: 'sedia', name: 'Sedia di plastica', tier: 3, kg: 3, size: 0.45, w: [0, 2, 3, 3, 3, 3] },
+  { id: 'microonde', name: 'Microonde Whirlpaul', tier: 3, kg: 12, size: 0.35, w: [0, 1, 2, 3, 3, 2] },
+  { id: 'cono', name: 'Cono stradale', tier: 3, kg: 3, size: 0.25, w: [0, 1, 3, 3, 2, 1] },
+  { id: 'monopattino', name: 'Monopattino Lame', tier: 3, kg: 12, size: 0.6, w: [0, 1, 2, 2, 2, 1] },
+  // tier 4: ingombranti
+  { id: 'frigo', name: 'Frigo Smog', tier: 4, kg: 60, size: 0.6, w: [0, 0, 2, 3, 3, 2] },
+  { id: 'lavatrice', name: 'Lavatrice Candi', tier: 4, kg: 70, size: 0.5, w: [0, 0, 2, 3, 3, 2] },
+  { id: 'tv', name: 'TV Samsang', tier: 4, kg: 25, size: 0.8, w: [0, 0, 2, 2, 2, 2] },
+  { id: 'divano', name: 'Divano IKAE', tier: 4, kg: 80, size: 1.1, w: [0, 0, 1, 2, 2, 2] },
+  { id: 'distributore', name: 'Distributore Moca Mola', tier: 4, kg: 150, size: 0.7, w: [0, 0, 1, 2, 2, 2] },
+  // tier 5: enormi
+  { id: 'cassonetto', name: 'Cassonetto', tier: 5, kg: 250, size: 1.1, w: [0, 0, 0, 1.5, 2, 2] },
+  { id: 'auto', name: 'Fiot Pando', tier: 5, kg: 900, size: 1.9, w: [0, 0, 0, 1, 1.5, 1.5] },
+  { id: 'furgone', name: 'Furgone DHM', tier: 5, kg: 1800, size: 2.6, w: [0, 0, 0, 0.6, 1, 1] },
+  // tier 6: colossali
+  { id: 'container', name: 'Container Marsk', tier: 6, kg: 3800, size: 6, w: [0, 0, 0, 0, 0.35, 0.6] },
+  { id: 'insegna', name: 'Insegna McDonaldo', tier: 6, kg: 2200, size: 4, w: [0, 0, 0, 0, 0.2, 0.3] },
 ];
-export const GROWTH = 1.15;
+export const TRASH_BY_ID = Object.fromEntries(TRASH.map((t, i) => [t.id, i]));
 
-export type Stage = { name: string; kg: number; blurb: string };
-
-/** Regioni da far rinascere, una dopo l'altra. Ogni regione rinata dà +50% a tutta la raccolta. */
-export const STAGES: Stage[] = [
-  { name: 'Il cortile', kg: 400, blurb: 'Un fazzoletto di terra attorno al rifugio di Bidino.' },
-  { name: 'La discarica', kg: 3e4, blurb: 'Montagne di plastica, ferro e vestiti a perdita d’occhio.' },
-  { name: 'La periferia', kg: 2e6, blurb: 'Capannoni vuoti, strade sepolte, fabbriche che fumano ancora.' },
-  { name: 'La valle', kg: 6e8, blurb: 'Sotto la plastica scorre ancora un fiume.' },
-  { name: 'La pianura', kg: 1.5e11, blurb: 'Una distesa infinita di rifiuti fino all’orizzonte.' },
-  { name: 'La costa', kg: 2.5e13, blurb: 'La terra finisce. Il mare è pieno di isole di plastica.' },
+/** Zone: anelli attorno al rifugio, sempre più grandi e sporchi. r = raggio esterno in metri. */
+export type Zone = { name: string; r: number; density: number; unlock: number; blurb: string };
+export const ZONES: Zone[] = [
+  { name: 'Il cortile', r: 45, density: 1.0, unlock: 0, blurb: 'Il fazzoletto di terra attorno al rifugio di Bidino.' },
+  { name: 'La discarica', r: 140, density: 0.9, unlock: 0.5, blurb: 'Montagne di sacchi e lattine a perdita d’occhio.' },
+  { name: 'La periferia', r: 270, density: 0.8, unlock: 0.5, blurb: 'Capannoni vuoti, frigoriferi, divani abbandonati.' },
+  { name: 'La valle', r: 430, density: 0.72, unlock: 0.5, blurb: 'Sotto le auto sventrate scorre ancora un fiume.' },
+  { name: 'La pianura', r: 600, density: 0.66, unlock: 0.5, blurb: 'Container ovunque, fino all’orizzonte.' },
+  { name: 'La costa', r: 760, density: 0.62, unlock: 0.5, blurb: 'La terra finisce. Il mare ha restituito tutto.' },
 ];
-export const STAGE_BONUS = 0.5;
-export const BOAT_COST = 1e14;
+/** Una zona si apre quando la precedente è pulita almeno a ZONES[i].unlock. */
 
-export type UpKind =
-  | { t: 'gen'; gen: string; mult: number }
-  | { t: 'tap'; mult: number }
-  | { t: 'tapPct'; pct: number }
-  | { t: 'global'; pct: number }
-  | { t: 'treasureFreq' }
-  | { t: 'treasureValue' }
-  | { t: 'offline' };
-
-export type Up = { id: string; name: string; desc: string; cost: number; kind: UpKind; req: { gen?: string; count?: number; total?: number } };
-
-const TIERS = [
-  { count: 1, mult: 10, name: 'Olio nei bulloni' },
-  { count: 5, mult: 50, name: 'Batterie nuove' },
-  { count: 25, mult: 500, name: 'Ruote grosse' },
-  { count: 50, mult: 5e4, name: 'Turbo' },
-  { count: 100, mult: 5e6, name: 'Doppio turno' },
-  { count: 150, mult: 5e8, name: 'Mente di sciame' },
-  { count: 200, mult: 5e10, name: 'Leggenda' },
+/** Attrezzi che Bidino tiene in mano (o guida). Comprarne uno lo equipaggia. */
+export type Tool = { id: string; name: string; desc: string; cost: number; tier: Tier; radius: number; flow: number; pull: number; speed: number };
+// radius = portata del risucchio (m), flow = rifiuti in volo insieme, pull = kg al secondo che riesce a staccare
+// (un frigo da 60 kg con pull 30 arriva in ~2 s), speed = velocità di Bidino (m/s).
+export const TOOLS: Tool[] = [
+  { id: 'mani', name: 'Pinza', desc: 'Le mani a pinza di Bidino. Una cosa alla volta.', cost: 0, tier: 1, radius: 1.6, flow: 2, pull: 0.3, speed: 5 },
+  { id: 'dysan', name: 'Dysan V-Mini', desc: 'Aspirabriciole a ciclone. Lattine e bottiglie spariscono.', cost: 6, tier: 2, radius: 2.6, flow: 4, pull: 1.5, speed: 5.5 },
+  { id: 'spiritello', name: 'Spiritello VK', desc: 'Il traino di casa, col sacco. Divora sacchi e scatole.', cost: 150, tier: 3, radius: 4, flow: 7, pull: 8, speed: 6 },
+  { id: 'kercher', name: 'Kercher NT Pro', desc: 'Bidone industriale a zaino: anche frigoriferi e divani.', cost: 4000, tier: 4, radius: 6, flow: 10, pull: 40, speed: 7 },
+  { id: 'spazzatrice', name: 'Spazzatrice Duletti', desc: 'Bidino guida la spazzatrice comunale. Si porta via le auto.', cost: 150000, tier: 5, radius: 10, flow: 16, pull: 160, speed: 11 },
+  { id: 'turbina', name: 'Turbina T-800', desc: 'Una turbina d’aereo al contrario. Anche i container.', cost: 600000, tier: 6, radius: 18, flow: 26, pull: 700, speed: 14 },
+  { id: 'buconero', name: 'Buco Nero Tascabile', desc: 'Non chiedere dove finisce la roba.', cost: 2.5e+06, tier: 6, radius: 34, flow: 45, pull: 3500, speed: 18 },
 ];
 
-export const UPS: Up[] = [
-  { id: 'guanti', name: 'Guanti da lavoro', desc: 'Ogni tocco raccoglie il doppio.', cost: 30, kind: { t: 'tap', mult: 2 }, req: { total: 10 } },
-  { id: 'pinza', name: 'Pinza lunga', desc: 'Ogni tocco raccoglie il doppio.', cost: 400, kind: { t: 'tap', mult: 2 }, req: { total: 150 } },
-  { id: 'sacco', name: 'Sacco gigante', desc: 'Ogni tocco raccoglie il triplo.', cost: 6000, kind: { t: 'tap', mult: 3 }, req: { total: 2000 } },
-  { id: 'tocco1', name: 'Occhio allenato', desc: 'Ogni tocco vale anche il 3% della raccolta al secondo.', cost: 8e4, kind: { t: 'tapPct', pct: 0.03 }, req: { total: 3e4 } },
-  { id: 'tocco2', name: 'Riflessi da robot', desc: 'Ogni tocco vale un altro 5% della raccolta al secondo.', cost: 6e6, kind: { t: 'tapPct', pct: 0.05 }, req: { total: 2e6 } },
-  { id: 'tocco3', name: 'Tocco della natura', desc: 'Ogni tocco vale un altro 8% della raccolta al secondo.', cost: 5e8, kind: { t: 'tapPct', pct: 0.08 }, req: { total: 2e8 } },
-  { id: 'tocco4', name: 'Mano verde', desc: 'Ogni tocco vale un altro 12% della raccolta al secondo.', cost: 4e10, kind: { t: 'tapPct', pct: 0.12 }, req: { total: 1.5e10 } },
-  { id: 'sole1', name: 'Pannelli solari', desc: 'Bidino si ricarica al sole: tutta la raccolta +20%.', cost: 5000, kind: { t: 'global', pct: 0.2 }, req: { total: 1500 } },
-  { id: 'sole2', name: 'Pale eoliche', desc: 'Tutta la raccolta +20%.', cost: 4e5, kind: { t: 'global', pct: 0.2 }, req: { total: 1e5 } },
-  { id: 'sole3', name: 'Batterie al sale', desc: 'Tutta la raccolta +25%.', cost: 3e7, kind: { t: 'global', pct: 0.25 }, req: { total: 1e7 } },
-  { id: 'sole4', name: 'Rete intelligente', desc: 'Tutta la raccolta +30%.', cost: 2e9, kind: { t: 'global', pct: 0.3 }, req: { total: 8e8 } },
-  { id: 'sole5', name: 'Centrale geotermica', desc: 'Tutta la raccolta +40%.', cost: 1.5e11, kind: { t: 'global', pct: 0.4 }, req: { total: 5e10 } },
-  { id: 'tesoro1', name: 'Fiuto per i tesori', desc: 'I tesori tra i rifiuti spuntano il doppio delle volte.', cost: 2e4, kind: { t: 'treasureFreq' }, req: { total: 5000 } },
-  { id: 'tesoro2', name: 'Metal detector', desc: 'I tesori valgono il doppio.', cost: 2e6, kind: { t: 'treasureValue' }, req: { total: 5e5 } },
-  { id: 'notte', name: 'Turni di notte', desc: 'A gioco chiuso gli aiutanti lavorano al 100% invece del 60%.', cost: 1e5, kind: { t: 'offline' }, req: { total: 3e4 } },
+/** Potenziamenti a livelli dell'attrezzo in mano. Costo = base * growth^livello. */
+export type Track = { id: 'raggio' | 'flusso' | 'ruote'; name: string; desc: string; base: number; growth: number; per: number; max: number };
+export const TRACKS: Track[] = [
+  { id: 'raggio', name: 'Bocchettone largo', desc: '+12% di portata del risucchio', base: 3, growth: 1.75, per: 0.12, max: 25 },
+  { id: 'flusso', name: 'Motore truccato', desc: '+20% di rifiuti in volo e di forza', base: 5, growth: 1.8, per: 0.2, max: 25 },
+  { id: 'ruote', name: 'Ruote grosse', desc: '+8% di velocità di Bidino', base: 8, growth: 1.9, per: 0.08, max: 15 },
 ];
-for (const g of GENS) {
-  TIERS.forEach((t, i) =>
-    UPS.push({
-      id: `${g.id}-${i}`,
-      name: `${g.name}: ${t.name}`,
-      desc: `La raccolta dei ${g.name} raddoppia.`,
-      cost: g.base * t.mult,
-      kind: { t: 'gen', gen: g.id, mult: 2 },
-      req: { gen: g.id, count: t.count },
-    }),
-  );
-}
+
+/** Robot automatici: lavorano da soli in una zona, anche a gioco chiuso (calcolato al ritorno). */
+export type Bot = { id: string; name: string; desc: string; base: number; rate: number; tier: Tier; speed: number };
+// rate = kg/s per robot, costo del n-esimo = base * 1.15^n
+export const BOTS: Bot[] = [
+  { id: 'rumba', name: 'Rumba', desc: 'Il robot aspirapolvere di casa. Gira, sbatte, raccoglie.', base: 40, rate: 0.03, tier: 2, speed: 2 },
+  { id: 'spazzolone', name: 'Spazzolone', desc: 'Due spazzole rotanti e tanta buona volontà.', base: 400, rate: 0.25, tier: 3, speed: 3 },
+  { id: 'apetta', name: 'Apetta', desc: 'Il motocarro col bidone aspiratore sul cassone.', base: 4000, rate: 1.5, tier: 3, speed: 5 },
+  { id: 'camion', name: 'Camion compattatore', desc: 'Carica, schiaccia, riparte. Tonnellate all’ora.', base: 40000, rate: 10, tier: 4, speed: 6 },
+  { id: 'ruspa', name: 'Ruspa', desc: 'Spinge via le montagne di rifiuti.', base: 300000, rate: 70, tier: 5, speed: 4 },
+  { id: 'droni', name: 'Sciame di droni', desc: 'Sei droni aspiranti, lavorano dall’alto.', base: 2e+06, rate: 400, tier: 5, speed: 9 },
+  { id: 'dirigibile', name: 'Dirigibile aspirante', desc: 'Passa sopra la zona e la lascia lucida.', base: 1e+07, rate: 2000, tier: 6, speed: 7 },
+];
+export const BOT_GROWTH = 1.15;
+/** A gioco chiuso i robot lavorano a questa frazione; il potenziamento "Turni di notte" la porta a 1. */
+export const OFFLINE_RATE = 0.6;
+export const OFFLINE_CAP = 7 * 86400;
+
+/** Bonus fissi. */
+export type Perk = { id: string; name: string; desc: string; cost: number; needZone: number };
+export const PERKS: Perk[] = [
+  { id: 'calamita', name: 'Calamita', desc: 'Lattine e roba di ferro volano da più lontano (+30% portata).', cost: 40, needZone: 1 },
+  { id: 'notte', name: 'Turni di notte', desc: 'A gioco chiuso i robot lavorano al 100% invece del 60%.', cost: 2000, needZone: 2 },
+  { id: 'riciclo', name: 'Centro di riciclo', desc: 'Ogni kg raccolto ne vale 1,5 nello shop.', cost: 8000, needZone: 2 },
+  { id: 'officina', name: 'Officina robot', desc: 'Tutti i robot +50%.', cost: 100000, needZone: 3 },
+  { id: 'riciclo2', name: 'Riciclo totale', desc: 'Ogni kg raccolto ne vale 2,5 nello shop.', cost: 800000, needZone: 4 },
+  { id: 'officina2', name: 'Robot di seconda mano… nuovi', desc: 'Tutti i robot ×3.', cost: 4e+06, needZone: 5 },
+];

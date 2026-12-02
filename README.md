@@ -1,11 +1,37 @@
-# Rinascita
+# Trash-Me
 
-Idle game: Bidino, un piccolo robot a secchio, ripulisce un mondo sommerso da plastica, ferro e vestiti usati.
-Dove pulisce la natura rinasce: erba, fiori, alberi, animali. Gli aiutanti raccolgono anche a gioco chiuso.
+Gioco di pulizia 3D in terza persona (ex "Rinascita"). Bidino, un robot a secchio, aspira un mondo gigante sommerso
+dai rifiuti: ~360 mila oggetti, 7.770 tonnellate su 1,5 km di lato, sei zone ad anelli che si aprono pulendo il 50%
+della precedente. I rifiuti volano nel bocchettone; gli ingombranti sono finti marchi (Moca Mola, Frigo Smog,
+Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespugli e alberi.
 
-- `bun run dev` — build + server su http://localhost:5297
-- `bun run sim` — simula un giocatore e stampa quando rinasce ogni regione (per bilanciare `src/data.ts`)
+- Pulizia a peso e a percentuale: contatore del mondo, barra della zona, crediti = kg riciclati.
+- Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
+  potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
+- Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
+  (60%, 100% con "Turni di notte"). Il server salva lo stato e i kg/s dei robot; al ritorno dice quanto tempo è
+  passato col suo orologio e il gioco mostra il recupero con il mondo che si pulisce sotto gli occhi.
+
+## Comandi
+
+- `bun run dev` — build + http://localhost:5297 (il salvataggio online usa `bun ../../videogiochi/scores/server.ts` su :8790,
+  senza server resta tutto in localStorage)
+- `bun run sim [ore]` — giocatore simulato: quando compra gli attrezzi, quando apre le zone, quanto ci mette (bilancia `src/data.ts`)
+- `bun run check` — typecheck
 - `bun run zip` — zip per itch.io
 
-Codice: `src/data.ts` contenuti ed economia, `src/game.ts` regole e salvataggio (localStorage), `src/world.ts` mondo 3D
-(Three.js, filtro a pastello, Bidino nitido su layer 1), `src/main.ts` UI e ciclo. Concept in `concept/`, mock di stile in `mock/`.
+Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?offline` niente server, `?give=1e6`,
+`?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
+`?at=x,z`, `?touch` pad del telefono, `?low`.
+
+## Codice
+
+- `src/data.ts` rifiuti, zone, attrezzi, potenziamenti, robot, bonus (economia)
+- `src/field.ts` il mondo procedurale: celle da 4 m, 8 slot ciascuna + colossi su reticolo; bitset dei raccolti (RLE)
+- `src/game.ts` stato, acquisti, robot per zona, lavoro "astratto" e a gioco chiuso
+- `src/sync.ts` salvataggio sul server dei videogiochi (`/api/save/trash-me`, id segreto `vg-player`)
+- `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk, `src/nature.ts` la rinascita
+- `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `tools.ts`, `robots.ts`
+  (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
+- `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
+- `src/old/` la vecchia versione idle (riferimento)

@@ -1,0 +1,377 @@
+// Il campo dei rifiuti: mondo quadrato di 1536 m, celle da 4 m, fino a 8 rifiuti per cella più i colossi
+// (auto, furgoni, container) su un reticolo di 16 m. Tutto deriva da un hash: si salva solo un bit per rifiuto
+// ("raccolto"), il resto si ricalcola. Nessuna dipendenza da three: lo usano anche sim e test.
+import { TRASH, ZONES, type Tier } from './data';
+
+export const WORLD = 1536;
+export const HALF = WORLD / 2;
+export const CELL = 4;
+export const N = WORLD / CELL; // 384 celle per lato
+export const SLOTS = 8;
+export const LAT = 4; // reticolo dei colossi: una cella ogni 4
+export const NL = N / LAT; // 96
+export const BIG_BASE = N * N * SLOTS; // id dei colossi = BIG_BASE + indice reticolo
+export const ITEMS = BIG_BASE + NL * NL;
+
+// ---------- hash & rumore ----------
+export function hash(a: number, b = 0): number {
+  let h = (Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ 0x9e3779b9) | 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function vnoise(x: number, z: number, seed: number) {
+  const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+  const a = hash(xi * 7919 + seed, zi), b = hash((xi + 1) * 7919 + seed, zi);
+  const c = hash(xi * 7919 + seed, zi + 1), d = hash((xi + 1) * 7919 + seed, zi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+export function fbm(x: number, z: number, seed = 1, oct = 4) {
+  let s = 0, amp = 0.5, f = 1;
+  for (let i = 0; i < oct; i++) {
+    s += amp * vnoise(x * f, z * f, seed + i * 101);
+    amp *= 0.5;
+    f *= 2.03;
+  }
+  return s / (1 - Math.pow(0.5, oct));
+}
+
+// ---------- geografia ----------
+/** Distanza "zonale": il raggio deformato da rumore, così i confini non sono cerchi perfetti. */
+export function zoneDist(x: number, z: number) {
+  const d = Math.hypot(x, z);
+  const a = Math.atan2(z, x);
+  const wob = Math.sin(a * 3 + 1.3) * 0.045 + Math.sin(a * 7 - 0.4) * 0.025 + (fbm(x * 0.01, z * 0.01, 9, 2) - 0.5) * 0.12;
+  return d * (1 + wob);
+}
+/** Zona di un punto, -1 fuori mappa (spiaggia e mare). */
+export function zoneAt(x: number, z: number): number {
+  const d = zoneDist(x, z);
+  for (let i = 0; i < ZONES.length; i++) if (d < ZONES[i].r) return i;
+  return -1;
+}
+/** Altezza del terreno: colline dolci, cumuli dove c'era la discarica, piatto vicino al rifugio. */
+export function heightAt(x: number, z: number): number {
+  const d = Math.hypot(x, z);
+  const flat = Math.min(1, Math.max(0, (d - 18) / 50));
+  const hills = (fbm(x * 0.004, z * 0.004, 3, 4) - 0.5) * 34;
+  const mounds = Math.pow(fbm(x * 0.022, z * 0.022, 5, 3), 2.2) * 9;
+  const coast = d > 700 ? -Math.pow((d - 700) / 60, 2) * 4 : 0;
+  return Math.max(0.4, (hills + mounds) * flat + 0.4) + coast;
+}
+/** Quanta roba c'è in un punto: cumuli (alto) e radure (basso). */
+export function pileAt(x: number, z: number) {
+  return Math.min(1.35, Math.max(0.3, fbm(x * 0.03, z * 0.03, 11, 3) * 1.6 + 0.05));
+}
+
+// ---------- celle e rifiuti ----------
+export const cellOf = (x: number, z: number) => {
+  const i = Math.floor((x + HALF) / CELL), j = Math.floor((z + HALF) / CELL);
+  return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i;
+};
+export const cellX = (c: number) => (c % N) * CELL - HALF;
+export const cellZ = (c: number) => Math.floor(c / N) * CELL - HALF;
+
+const SMALL = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier <= 4);
+const BIG = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier >= 5);
+function pickKind(list: { t: (typeof TRASH)[number]; i: number }[], zone: number, r: number) {
+  let tot = 0;
+  for (const k of list) tot += k.t.w[zone];
+  if (tot <= 0) return -1;
+  let x = r * tot;
+  for (const k of list) {
+    x -= k.t.w[zone];
+    if (x <= 0) return k.i;
+  }
+  return list[list.length - 1].i;
+}
+
+export type Item = { id: number; kind: number; x: number; z: number; yaw: number; tilt: number; cell: number; zone: number };
+
+/** Il mondo generato: zone e conteggi per cella, colossi, totali. Calcolato una volta (~0,1 s). */
+export class Field {
+  readonly cellZone = new Int8Array(N * N);
+  readonly cellCount = new Uint8Array(N * N); // slot usati (0..8)
+  readonly big = new Int16Array(NL * NL).fill(-1); // tipo del colosso per punto del reticolo
+  readonly bigPos = new Float32Array(NL * NL * 2);
+  readonly cellN0 = new Uint16Array(N * N); // rifiuti iniziali per cella (colossi compresi)
+  readonly cellN = new Uint16Array(N * N); // rifiuti rimasti per cella
+  readonly zoneKg0 = new Float64Array(ZONES.length);
+  readonly zoneKg = new Float64Array(ZONES.length); // kg raccolti per zona
+  readonly zoneN0 = new Uint32Array(ZONES.length);
+  readonly zoneTierKg0: Float64Array[] = ZONES.map(() => new Float64Array(7));
+  readonly zoneTierKg: Float64Array[] = ZONES.map(() => new Float64Array(7)); // kg raccolti per zona e forza
+  readonly removed = new Uint8Array(Math.ceil(ITEMS / 8));
+  total0 = 0;
+
+  constructor() {
+    for (let c = 0; c < N * N; c++) {
+      const x = cellX(c) + CELL / 2, z = cellZ(c) + CELL / 2;
+      const zone = zoneAt(x, z);
+      this.cellZone[c] = zone;
+      if (zone < 0) continue;
+      const d = Math.hypot(x, z);
+      if (d < 8) continue; // il rifugio
+      const n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5));
+      this.cellCount[c] = Math.min(SLOTS, Math.max(d < 11 ? 0 : 2, n));
+    }
+    // colossi sul reticolo: svuotano le celle che coprono
+    for (let l = 0; l < NL * NL; l++) {
+      const li = l % NL, lj = Math.floor(l / NL);
+      const x = (li * LAT + 2) * CELL - HALF + (hash(l, 5) - 0.5) * 8, z = (lj * LAT + 2) * CELL - HALF + (hash(l, 6) - 0.5) * 8;
+      const cz = cellOf(x, z);
+      const zone = cz < 0 ? -1 : this.cellZone[cz];
+      if (zone < 3 || hash(l, 4) > 0.22 + zone * 0.06) continue;
+      const k = pickKind(BIG, zone, hash(l, 8));
+      if (k < 0) continue;
+      this.big[l] = k;
+      this.bigPos[l * 2] = x;
+      this.bigPos[l * 2 + 1] = z;
+      const r = TRASH[k].size + 1;
+      for (let i = Math.floor((x - r + HALF) / CELL); i <= Math.floor((x + r + HALF) / CELL); i++)
+        for (let j = Math.floor((z - r + HALF) / CELL); j <= Math.floor((z + r + HALF) / CELL); j++) if (i >= 0 && j >= 0 && i < N && j < N) this.cellCount[j * N + i] = 0;
+    }
+    const it = {} as Item;
+    for (let c = 0; c < N * N; c++) {
+      for (let s = 0; s < this.cellCount[c]; s++) {
+        this.item(c * SLOTS + s, it);
+        this.account(it, 1);
+      }
+    }
+    for (let l = 0; l < NL * NL; l++) if (this.big[l] >= 0) this.account(this.item(BIG_BASE + l, it), 1);
+    this.cellN.set(this.cellN0);
+  }
+
+  private account(it: Item, _: number) {
+    const t = TRASH[it.kind];
+    this.cellN0[it.cell]++;
+    this.zoneKg0[it.zone] += t.kg;
+    this.zoneN0[it.zone]++;
+    this.zoneTierKg0[it.zone][t.tier] += t.kg;
+    this.total0 += t.kg;
+  }
+
+  /** Esiste questo id? (slot dentro il conteggio della cella o colosso presente) */
+  exists(id: number) {
+    if (id >= BIG_BASE) return this.big[id - BIG_BASE] >= 0;
+    return id % SLOTS < this.cellCount[Math.floor(id / SLOTS)];
+  }
+
+  /** Dati di un rifiuto, ricalcolati dall'hash. */
+  item(id: number, out: Item = {} as Item): Item {
+    out.id = id;
+    if (id >= BIG_BASE) {
+      const l = id - BIG_BASE;
+      out.kind = this.big[l];
+      out.x = this.bigPos[l * 2];
+      out.z = this.bigPos[l * 2 + 1];
+      out.cell = cellOf(out.x, out.z);
+      out.zone = this.cellZone[out.cell];
+      out.yaw = hash(l, 9) * Math.PI * 2;
+      out.tilt = (hash(l, 10) - 0.5) * 0.15;
+      return out;
+    }
+    const c = Math.floor(id / SLOTS);
+    const zone = this.cellZone[c];
+    out.cell = c;
+    out.zone = zone;
+    out.x = cellX(c) + hash(id, 1) * CELL;
+    out.z = cellZ(c) + hash(id, 2) * CELL;
+    out.yaw = hash(id, 3) * Math.PI * 2;
+    out.tilt = (hash(id, 12) - 0.5) * 0.5;
+    // nei cumuli più roba piccola, nelle radure qualche ingombrante isolato
+    out.kind = pickKind(SMALL, zone, hash(id, 13));
+    return out;
+  }
+
+  isRemoved(id: number) {
+    return (this.removed[id >> 3] & (1 << (id & 7))) !== 0;
+  }
+  /** Segna raccolto. Ritorna false se lo era già. */
+  remove(id: number, it?: Item): boolean {
+    if (this.isRemoved(id)) return false;
+    this.removed[id >> 3] |= 1 << (id & 7);
+    const i = it || this.item(id);
+    this.cellN[i.cell]--;
+    this.zoneKg[i.zone] += TRASH[i.kind].kg;
+    this.zoneTierKg[i.zone][TRASH[i.kind].tier] += TRASH[i.kind].kg;
+    this.dirty.add(i.cell);
+    return true;
+  }
+  /** Celle cambiate dall'ultimo giro (per aggiornare terreno e natura). */
+  readonly dirty = new Set<number>();
+
+  /** Frazione pulita di una zona (a peso). */
+  zonePct(z: number) {
+    return this.zoneKg0[z] > 0 ? Math.min(1, this.zoneKg[z] / this.zoneKg0[z]) : 1;
+  }
+  cleanedKg() {
+    let s = 0;
+    for (const k of this.zoneKg) s += k;
+    return s;
+  }
+  /** Cella pulita (0 rimasti = 1). */
+  cellClean(c: number) {
+    const n0 = this.cellN0[c];
+    return n0 ? 1 - this.cellN[c] / n0 : 1;
+  }
+
+  /** Visita i rifiuti presenti nelle celle attorno a (x,z) entro r. */
+  near(x: number, z: number, r: number, fn: (it: Item) => void) {
+    const i0 = Math.max(0, Math.floor((x - r + HALF) / CELL)), i1 = Math.min(N - 1, Math.floor((x + r + HALF) / CELL));
+    const j0 = Math.max(0, Math.floor((z - r + HALF) / CELL)), j1 = Math.min(N - 1, Math.floor((z + r + HALF) / CELL));
+    const it = {} as Item;
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const c = j * N + i, n = this.cellCount[c];
+        for (let s = 0; s < n; s++) {
+          const id = c * SLOTS + s;
+          if (this.isRemoved(id)) continue;
+          fn(this.item(id, it));
+        }
+      }
+    // colossi: reticolo attorno (raggio + ingombro massimo)
+    const R = r + 8;
+    const l0 = Math.max(0, Math.floor((x - R + HALF) / (CELL * LAT))), l1 = Math.min(NL - 1, Math.floor((x + R + HALF) / (CELL * LAT)));
+    const m0 = Math.max(0, Math.floor((z - R + HALF) / (CELL * LAT))), m1 = Math.min(NL - 1, Math.floor((z + R + HALF) / (CELL * LAT)));
+    for (let m = m0; m <= m1; m++)
+      for (let l = l0; l <= l1; l++) {
+        const li = m * NL + l;
+        if (this.big[li] < 0 || this.isRemoved(BIG_BASE + li)) continue;
+        fn(this.item(BIG_BASE + li, it));
+      }
+  }
+
+  // ---------- pulizia "astratta" (robot lontani, gioco chiuso) ----------
+  private orders: (Uint32Array | null)[] = ZONES.map(() => null);
+  private cursor = new Uint32Array(ZONES.length);
+  /** Ordine in cui i robot puliscono una zona: macchie che si allargano (rumore a bassa frequenza). */
+  order(z: number): Uint32Array {
+    let o = this.orders[z];
+    if (o) return o;
+    const ids: number[] = [], keys: number[] = [];
+    const it = {} as Item;
+    const push = (id: number) => {
+      this.item(id, it);
+      ids.push(id);
+      keys.push(fbm(it.x * 0.012, it.z * 0.012, 21 + z, 3) + hash(id, 31) * 0.06 + (Math.hypot(it.x, it.z) / ZONES[z].r) * 0.25);
+    };
+    for (let c = 0; c < N * N; c++) {
+      if (this.cellZone[c] !== z) continue;
+      for (let s = 0; s < this.cellCount[c]; s++) push(c * SLOTS + s);
+    }
+    for (let l = 0; l < NL * NL; l++) if (this.big[l] >= 0 && this.cellZone[cellOf(this.bigPos[l * 2], this.bigPos[l * 2 + 1])] === z) push(BIG_BASE + l);
+    const idx = ids.map((_, i) => i).sort((a, b) => keys[a] - keys[b]);
+    o = new Uint32Array(idx.map((i) => ids[i]));
+    this.orders[z] = o;
+    return o;
+  }
+  /**
+   * Toglie fino a `kg` dalla zona, nell'ordine dei robot, saltando ciò che supera `tier`.
+   * Ritorna i kg davvero tolti e chiama onItem per ogni rifiuto (effetti visivi).
+   */
+  sweep(z: number, kg: number, tier: Tier, onItem?: (it: Item) => void): number {
+    const o = this.order(z);
+    let got = 0;
+    const it = {} as Item;
+    let k = this.cursor[z];
+    let firstSkipped = -1;
+    while (k < o.length && got < kg) {
+      const id = o[k];
+      if (!this.isRemoved(id)) {
+        this.item(id, it);
+        const t = TRASH[it.kind];
+        if (t.tier > tier) {
+          if (firstSkipped < 0) firstSkipped = k;
+        } else {
+          this.remove(id, it);
+          got += t.kg;
+          onItem?.(it);
+        }
+      }
+      k++;
+    }
+    // il cursore avanza solo oltre ciò che è davvero finito: gli oggetti troppo pesanti restano per dopo
+    this.cursor[z] = firstSkipped >= 0 ? firstSkipped : k;
+    return got;
+  }
+  /** kg ancora aspirabili in una zona con questa forza. */
+  zoneLeft(z: number, tier: Tier) {
+    let s = 0;
+    for (let t = 1; t <= tier; t++) s += this.zoneTierKg0[z][t] - this.zoneTierKg[z][t];
+    return Math.max(0, s);
+  }
+
+  // ---------- salvataggio del bitset (run-length, poi base64) ----------
+  encode(): string {
+    const b = this.removed, out: number[] = [];
+    let i = 0;
+    while (i < b.length) {
+      const v = b[i];
+      let n = 1;
+      while (i + n < b.length && b[i + n] === v && n < 0xffff) n++;
+      if (n >= 3 || v === 0 || v === 255) {
+        out.push(v === 0 ? 0 : v === 255 ? 1 : 2, n & 0xff, n >> 8);
+        if (v !== 0 && v !== 255) out.push(v);
+        i += n;
+      } else {
+        // letterale
+        let m = 0;
+        while (i + m < b.length && m < 255) {
+          const w = b[i + m];
+          if (w === 0 || w === 255 || (i + m + 2 < b.length && b[i + m + 1] === w && b[i + m + 2] === w)) break;
+          m++;
+        }
+        m = Math.max(1, m);
+        out.push(3, m);
+        for (let k = 0; k < m; k++) out.push(b[i + k]);
+        i += m;
+      }
+    }
+    let s = '';
+    const u8 = new Uint8Array(out);
+    for (let k = 0; k < u8.length; k += 0x8000) s += String.fromCharCode(...u8.subarray(k, k + 0x8000));
+    return btoa(s);
+  }
+  decode(str: string) {
+    const raw = atob(str), b = this.removed;
+    b.fill(0);
+    let i = 0, p = 0;
+    const at = (k: number) => raw.charCodeAt(k);
+    while (p < raw.length && i < b.length) {
+      const op = at(p);
+      if (op <= 2) {
+        const n = at(p + 1) | (at(p + 2) << 8);
+        const v = op === 0 ? 0 : op === 1 ? 255 : at(p + 3);
+        b.fill(v, i, Math.min(b.length, i + n));
+        i += n;
+        p += op === 2 ? 4 : 3;
+      } else {
+        const m = at(p + 1);
+        for (let k = 0; k < m; k++) b[i + k] = at(p + 2 + k);
+        i += m;
+        p += 2 + m;
+      }
+    }
+    this.recount();
+  }
+  /** Ricalcola rimasti per cella e kg per zona dal bitset (dopo un caricamento). */
+  recount() {
+    this.cellN.set(this.cellN0);
+    this.zoneKg.fill(0);
+    for (const a of this.zoneTierKg) a.fill(0);
+    const it = {} as Item;
+    const take = (id: number) => {
+      if (!this.isRemoved(id)) return;
+      this.item(id, it);
+      this.cellN[it.cell]--;
+      this.zoneKg[it.zone] += TRASH[it.kind].kg;
+      this.zoneTierKg[it.zone][TRASH[it.kind].tier] += TRASH[it.kind].kg;
+    };
+    for (let c = 0; c < N * N; c++) for (let s = 0; s < this.cellCount[c]; s++) take(c * SLOTS + s);
+    for (let l = 0; l < NL * NL; l++) if (this.big[l] >= 0) take(BIG_BASE + l);
+    // bit spuri (slot oltre il conteggio) non contano: li azzero
+    this.cursor.fill(0);
+  }
+}

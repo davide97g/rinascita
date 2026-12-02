@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Trash-Me · rifiuti</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #cfe8ff; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  .tag { position: absolute; transform: translate(-50%, 0); font: 600 11px system-ui; color: #1d2a33; background: rgba(255,255,255,.8); padding: 1px 5px; border-radius: 6px; white-space: nowrap; }
+  #hud { position: fixed; left: 8px; top: 8px; font: 12px system-ui; color: #1d2a33; background: rgba(255,255,255,.75); padding: 4px 8px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div id="labels"></div>
+<div id="hud"></div>
+<script type="module" src="./out/preview-trash.js"></script>
+</body>
+</html>
