@@ -1,7 +1,7 @@
 # Trash-Me
 
 Gioco di pulizia 3D in terza persona (ex "Rinascita"). Bidino, un robot a secchio (o Cingo, compattatore cingolato
-comprabile a 50 t nello shop, scheda Personaggi), aspira un mondo gigante sommerso
+comprabile a 50 t nello shop, scheda Personaggi: +10% di cestino e passa sopra agli ingombranti), aspira un mondo gigante sommerso
 dai rifiuti: ~360 mila oggetti, 7.770 tonnellate su 1,5 km di lato, sei zone ad anelli che si aprono pulendo il 50%
 della precedente. I rifiuti volano nel bocchettone; gli ingombranti (46 tipi) sono finti marchi (Moca Mola, Frigo Smog,
 Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iveko…). Dove pulisci rinasce il prato, poi fiori, cespugli e alberi.
@@ -21,7 +21,11 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   (ogni 1-2 min, fascio dorato, 60 s per prenderli), 27 trofei, album dei 28 rifiuti con stelle, traguardi ogni 10%
   di zona. Animazioni: coriandoli, vortice del risucchio, balle allo scarico, monete che volano ai crediti, mucchio
   di rifiuti sopra Bidino, farfalle e uccelli dove è pulito, salto di Bidino e FOV a ogni colpo grosso.
-- Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
+- Apertura: si parte con la Bocchetta (forza 0) che aspira solo le minuzie del cortile (polvere, briciole, mozziconi,
+  tappi, carte di caramella, foglie, cicche: strato a parte in `field.ts`), piano e con la camera bassa e vicina; la
+  Pinza (350 g, ~1 min) apre lattine e bottiglie, poi la scala rapida fino allo Spiritello (~9 min). Tutorial guidato
+  (`src/tutorial.ts`, scheda in basso + freccia, si salta; passo in `State.tut`).
+- Shop: 8 attrezzi (forza 0-6: bocchetta → pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
   (60%, 100% con "Turni di notte"). Il server salva lo stato e i kg/s dei robot; al ritorno dice quanto tempo è
@@ -35,7 +39,7 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - `bun run check` — typecheck
 - `bun run zip` — zip per itch.io
 
-Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?offline` niente server, `?give=1e6`,
+Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?notut` senza tutorial, `?reset`, `?offline` niente server, `?give=1e6`,
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
 `?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
@@ -54,6 +58,7 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
 - `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `cingo.ts`, `tools.ts`, `robots.ts`, `trees.ts`
   (11 alberi: querce, platano, abeti, betulle, cipressi, pioppo, salice), `optimize.ts`
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
+- `src/tutorial.ts` il tutorial dell'apertura (scheda, frecce, passi)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
 - `src/old/` la vecchia versione idle (riferimento)

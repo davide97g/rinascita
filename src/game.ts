@@ -25,16 +25,33 @@ export type State = {
   started: number;
   saved: number; // ms dell'ultimo salvataggio (orologio locale)
   play: number; // secondi giocati
+  tut: number; // tutorial dell'apertura: passo corrente (src/tutorial.ts), TUT_DONE = finito o saltato
 };
+/** Tutorial finito (o saltato). */
+export const TUT_DONE = 99;
+/** Primo attrezzo (forza 0): ce l'hanno tutti, anche i salvataggi di prima che esistesse. */
+export const STARTER = 'bocchetta';
 
 const KEY = 'trashme-save-v2';
 
 export function fresh(): State {
   const now = Date.now();
   return {
-    v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], char: 'bidino', chars: ['bidino'], zoneSel: 0,
-    pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
+    v: 2, kg: 0, bin: 0, binBonus: 0, fun: freshFun(), total: 0, tool: STARTER, tools: [STARTER], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], char: 'bidino', chars: ['bidino'], zoneSel: 0,
+    pos: [0, 7.5, 0], /* davanti al rifugio, guardando la polvere */ seen: [], field: '', started: now, saved: now, play: 0, tut: 0,
   };
+}
+/**
+ * Salvataggi di prima della Bocchetta (partivano con la Pinza): aggiunge la Bocchetta fra gli attrezzi e dà il
+ * tutorial per fatto. Chiamarla una volta sullo stato caricato (locale o dal server).
+ */
+export function migrate(s: State) {
+  if (!s.tools.includes(STARTER)) {
+    s.tools.unshift(STARTER);
+    s.tut = TUT_DONE;
+  }
+  if (typeof s.tut !== 'number') s.tut = s.tools.length > 1 ? TUT_DONE : 0;
+  return s;
 }
 
 export function loadLocal(): State | null {
@@ -75,7 +92,7 @@ export function gear(s: State) {
     flow: Math.round(t.flow * (1 + TRACKS[1].per * trackLv(s, 'flusso'))),
     pull: t.pull * (1 + TRACKS[1].per * trackLv(s, 'flusso')),
     speed: t.speed * (1 + TRACKS[2].per * trackLv(s, 'ruote')),
-    bin: t.bin * (1 + TRACKS[3].per * trackLv(s, 'cestino')),
+    bin: t.bin * (1 + TRACKS[3].per * trackLv(s, 'cestino')) * charBin(s),
   };
 }
 export const trackCost = (s: State, tr: Track) => tr.base * Math.pow(tr.growth, trackLv(s, tr.id)) * toolScale(s);
@@ -104,8 +121,12 @@ export function buyTool(s: State, t: Tool) {
 export type Char = { id: string; name: string; desc: string; cost: number };
 export const CHARS: Char[] = [
   { id: 'bidino', name: 'Bidino', desc: 'Il robottino-secchio. Una ruota a palla, un occhio solo, tanta buona volontà.', cost: 0 },
-  { id: 'cingo', name: 'Cingo', desc: 'Compattatore cingolato: va dappertutto, schiaccia tutto, non si lamenta mai.', cost: 50000 },
+  { id: 'cingo', name: 'Cingo', desc: 'Compattatore cingolato: va dappertutto, schiaccia tutto, non si lamenta mai. Bonus: +10% di cestino (compatta) e passa sopra agli ingombranti invece di sbatterci.', cost: 50000 },
 ];
+/** Cingo compatta: +10% di capienza del cestino. */
+export const charBin = (s: State) => (s.char === 'cingo' ? 1.1 : 1);
+/** Cingo coi cingoli passa sopra agli ingombranti che non riesce ad aspirare. */
+export const rollsOver = (s: State) => s.char === 'cingo';
 /** Compra (se serve) e mette in campo un personaggio. */
 export function pickChar(s: State, id: string) {
   const c = CHARS.find((x) => x.id === id)!;

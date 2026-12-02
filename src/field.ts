@@ -11,7 +11,26 @@ export const SLOTS = 8;
 export const LAT = 4; // reticolo dei colossi: una cella ogni 4
 export const NL = N / LAT; // 96
 export const BIG_BASE = N * N * SLOTS; // id dei colossi = BIG_BASE + indice reticolo
-export const ITEMS = BIG_BASE + NL * NL;
+// minuzie (forza 0: polvere, briciole, mozziconi…): uno strato a parte, solo in un riquadro attorno al rifugio.
+// Gli id vengono dopo i colossi, così i salvataggi vecchi (bitset più corto) restano validi: le minuzie risultano da raccogliere.
+export const MICRO_BASE = BIG_BASE + NL * NL;
+export const MB = 48; // lato del riquadro delle minuzie in celle (192 m, centrato sul rifugio)
+export const MSLOTS = 14; // minuzie per cella al massimo
+const MB0 = N / 2 - MB / 2; // prima cella (i e j) del riquadro
+export const ITEMS = MICRO_BASE + MB * MB * MSLOTS;
+/** Il rifiuto è un colosso (reticolo)? */
+export const isBig = (id: number) => id >= BIG_BASE && id < MICRO_BASE;
+/** Indice della cella nel riquadro delle minuzie, -1 fuori. */
+export function microCell(c: number) {
+  const i = (c % N) - MB0, j = Math.floor(c / N) - MB0;
+  return i < 0 || j < 0 || i >= MB || j >= MB ? -1 : j * MB + i;
+}
+/** Quante minuzie in un punto: tante nel cortile attorno al rifugio, poi sfumano dentro la discarica (0 oltre ~70 m). */
+export function microDensity(d: number) {
+  if (d < 7) return 0; // il rifugio
+  if (d < 30) return 1;
+  return Math.max(0, 1 - (d - 30) / 42);
+}
 
 // ---------- hash & rumore ----------
 export function hash(a: number, b = 0): number {
@@ -73,7 +92,8 @@ export const cellOf = (x: number, z: number) => {
 export const cellX = (c: number) => (c % N) * CELL - HALF;
 export const cellZ = (c: number) => Math.floor(c / N) * CELL - HALF;
 
-const SMALL = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier <= 4);
+const SMALL = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier >= 1 && k.t.tier <= 4);
+const MICRO = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier === 0);
 const BIG = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier >= 5);
 function pickKind(list: { t: (typeof TRASH)[number]; i: number }[], zone: number, r: number) {
   let tot = 0;
@@ -93,6 +113,7 @@ export type Item = { id: number; kind: number; x: number; z: number; yaw: number
 export class Field {
   readonly cellZone = new Int8Array(N * N);
   readonly cellCount = new Uint8Array(N * N); // slot usati (0..8)
+  readonly microCount = new Uint8Array(MB * MB); // minuzie per cella del riquadro (0..MSLOTS)
   readonly big = new Int16Array(NL * NL).fill(-1); // tipo del colosso per punto del reticolo
   readonly bigPos = new Float32Array(NL * NL * 2);
   readonly cellN0 = new Uint16Array(N * N); // rifiuti iniziali per cella (colossi compresi)
@@ -139,7 +160,18 @@ export class Field {
       for (let i = Math.floor((x - r + HALF) / CELL); i <= Math.floor((x + r + HALF) / CELL); i++)
         for (let j = Math.floor((z - r + HALF) / CELL); j <= Math.floor((z + r + HALF) / CELL); j++) if (i >= 0 && j >= 0 && i < N && j < N) this.cellCount[j * N + i] = 0;
     }
+    // minuzie: dense nel cortile, rade nella discarica, mai sulle piazzole delle isole
+    for (let m = 0; m < MB * MB; m++) {
+      const c = (MB0 + Math.floor(m / MB)) * N + MB0 + (m % MB);
+      const zone = this.cellZone[c];
+      if (zone < 0 || zone > 1) continue;
+      const x = cellX(c) + CELL / 2, z = cellZ(c) + CELL / 2;
+      if (STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < STATION_R + 2)) continue;
+      const n = Math.round(MSLOTS * microDensity(Math.hypot(x, z)) * (0.45 + hash(c, 78) * 0.5));
+      this.microCount[m] = Math.min(MSLOTS, n);
+    }
     const it = {} as Item;
+    for (let m = 0; m < MB * MB; m++) for (let s = 0; s < this.microCount[m]; s++) this.account(this.item(MICRO_BASE + m * MSLOTS + s, it), 1);
     for (let c = 0; c < N * N; c++) {
       for (let s = 0; s < this.cellCount[c]; s++) {
         this.item(c * SLOTS + s, it);
@@ -161,6 +193,7 @@ export class Field {
 
   /** Esiste questo id? (slot dentro il conteggio della cella o colosso presente) */
   exists(id: number) {
+    if (id >= MICRO_BASE) return (id - MICRO_BASE) % MSLOTS < this.microCount[Math.floor((id - MICRO_BASE) / MSLOTS)];
     if (id >= BIG_BASE) return this.big[id - BIG_BASE] >= 0;
     return id % SLOTS < this.cellCount[Math.floor(id / SLOTS)];
   }
@@ -168,6 +201,19 @@ export class Field {
   /** Dati di un rifiuto, ricalcolati dall'hash. */
   item(id: number, out: Item = {} as Item): Item {
     out.id = id;
+    if (id >= MICRO_BASE) {
+      // minuzia: cella dal riquadro, tipo dai pesi di zona delle minuzie
+      const m = Math.floor((id - MICRO_BASE) / MSLOTS);
+      const c = (MB0 + Math.floor(m / MB)) * N + MB0 + (m % MB);
+      out.cell = c;
+      out.zone = this.cellZone[c];
+      out.x = cellX(c) + hash(id, 1) * CELL;
+      out.z = cellZ(c) + hash(id, 2) * CELL;
+      out.yaw = hash(id, 3) * Math.PI * 2;
+      out.tilt = (hash(id, 12) - 0.5) * 0.3;
+      out.kind = pickKind(MICRO, Math.max(0, out.zone), hash(id, 13));
+      return out;
+    }
     if (id >= BIG_BASE) {
       const l = id - BIG_BASE;
       out.kind = this.big[l];
@@ -206,6 +252,12 @@ export class Field {
     this.dirty.add(i.cell);
     return true;
   }
+  /** Tutti gli id di una cella (slot normali + minuzie), raccolti compresi; i colossi no. */
+  cellIds(c: number, fn: (id: number) => void) {
+    for (let s = 0; s < this.cellCount[c]; s++) fn(c * SLOTS + s);
+    const m = microCell(c);
+    if (m >= 0) for (let s = 0; s < this.microCount[m]; s++) fn(MICRO_BASE + m * MSLOTS + s);
+  }
   /** Celle cambiate dall'ultimo giro (per aggiornare terreno e natura). */
   readonly dirty = new Set<number>();
 
@@ -234,6 +286,12 @@ export class Field {
         const c = j * N + i, n = this.cellCount[c];
         for (let s = 0; s < n; s++) {
           const id = c * SLOTS + s;
+          if (this.isRemoved(id)) continue;
+          fn(this.item(id, it));
+        }
+        const m = microCell(c), mn = m < 0 ? 0 : this.microCount[m];
+        for (let s = 0; s < mn; s++) {
+          const id = MICRO_BASE + m * MSLOTS + s;
           if (this.isRemoved(id)) continue;
           fn(this.item(id, it));
         }
@@ -266,7 +324,7 @@ export class Field {
     };
     for (let c = 0; c < N * N; c++) {
       if (this.cellZone[c] !== z) continue;
-      for (let s = 0; s < this.cellCount[c]; s++) push(c * SLOTS + s);
+      this.cellIds(c, push);
     }
     for (let l = 0; l < NL * NL; l++) if (this.big[l] >= 0 && this.cellZone[cellOf(this.bigPos[l * 2], this.bigPos[l * 2 + 1])] === z) push(BIG_BASE + l);
     const idx = ids.map((_, i) => i).sort((a, b) => keys[a] - keys[b]);
@@ -306,7 +364,7 @@ export class Field {
   /** kg ancora aspirabili in una zona con questa forza. */
   zoneLeft(z: number, tier: Tier) {
     let s = 0;
-    for (let t = 1; t <= tier; t++) s += this.zoneTierKg0[z][t] - this.zoneTierKg[z][t];
+    for (let t = 0; t <= tier; t++) s += this.zoneTierKg0[z][t] - this.zoneTierKg[z][t];
     return Math.max(0, s);
   }
 
@@ -376,7 +434,7 @@ export class Field {
       this.zoneKg[it.zone] += TRASH[it.kind].kg;
       this.zoneTierKg[it.zone][TRASH[it.kind].tier] += TRASH[it.kind].kg;
     };
-    for (let c = 0; c < N * N; c++) for (let s = 0; s < this.cellCount[c]; s++) take(c * SLOTS + s);
+    for (let c = 0; c < N * N; c++) this.cellIds(c, take);
     for (let l = 0; l < NL * NL; l++) if (this.big[l] >= 0) take(BIG_BASE + l);
     // bit spuri (slot oltre il conteggio) non contano: li azzero
     this.cursor.fill(0);

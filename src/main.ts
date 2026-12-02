@@ -6,7 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BOTS, MAT, PERKS, STATIONS, STATION_R, TOOLS, TRACKS, TRASH, ZONES, type Bot } from './data';
-import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, zoneAt, zoneDist, type Item } from './field';
+import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, isBig, zoneAt, zoneDist, type Item } from './field';
 import * as G from './game';
 import { fmtKg, fmtTime } from './format';
 import { initAudio, isMuted, setDrive, setLife, setSuck, sfx, toggleMute } from './audio';
@@ -24,6 +24,7 @@ import { buildHome, buildFence, buildStation } from './props';
 import * as F from './fun';
 import { createFx } from './fx';
 import { TOON } from './trashView';
+import { createTutorial } from './tutorial';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -400,16 +401,16 @@ function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: num
   const t = TRASH[it.kind];
   if (!field.remove(it.id, it)) return;
   view.hide(it.id);
-  if (it.id >= BIG_BASE) terrain.bigGone(it.id - BIG_BASE);
+  if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
   const m = getMesh(it.kind);
   itemMatrix(it, _m4).decompose(m.position, m.quaternion, m.scale);
   const d = m.position.distanceTo(to());
   // ogni pezzo fa un po' di resistenza prima di staccarsi: poca se l'attrezzo è molto più forte
   const easy = toolTier - t.tier >= 2 ? 0.35 : 1;
-  const minPull = (t.tier <= 1 ? 0.07 : 0.06 + 0.05 * t.tier) * easy;
+  const minPull = (t.tier === 0 ? 0.04 : t.tier <= 1 ? 0.07 : 0.06 + 0.05 * t.tier) * easy; // minuzie: quasi subito
   flyers.push({
     free: false, dustT: 0,
-    mesh: m, kind: it.kind, kg: t.kg, t: 0, pull: Math.max(minPull, Math.min(4, t.kg / Math.max(0.01, pullKgS)) * (t.tier <= 1 ? 0 : 1)), dur: 0.28 + 0.4 * Math.min(1, d / Math.max(2, radius)) + t.tier * 0.06,
+    mesh: m, kind: it.kind, kg: t.kg, t: 0, pull: Math.max(minPull, Math.min(4, t.kg / Math.max(0.01, pullKgS)) * (t.tier <= 1 ? 0 : 1)), dur: (0.28 + 0.4 * Math.min(1, d / Math.max(2, radius)) + t.tier * 0.06) * (t.tier === 0 ? 0.7 : 1),
     from: m.position.clone(), to, spin: new THREE.Vector3(hash(it.id, 90) - 0.5, hash(it.id, 91) - 0.5, hash(it.id, 92) - 0.5).multiplyScalar(14 / (1 + t.tier)),
     q0: m.quaternion.clone(), s0: m.scale.x, by, id: it.id,
   });
@@ -853,6 +854,7 @@ type Gold = { mesh: THREE.Mesh; x: number; z: number; t: number; kind: number; f
 let gold: Gold | null = null, goldNext = q.has('gold') ? 2 : 35;
 function updateGold(dt: number, g: ReturnType<typeof G.gear>, on: boolean, cx: number, cz: number) {
   goldNext -= dt;
+  if (tut.active()) goldNext = Math.max(goldNext, 30); // tutorial: niente distrazioni
   if (!gold && goldNext <= 0) {
     goldNext = 60 + Math.random() * 70;
     const kinds = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier <= Math.min(4, g.tier));
@@ -886,7 +888,7 @@ function updateGold(dt: number, g: ReturnType<typeof G.gear>, on: boolean, cx: n
     gold.mesh.rotation.y += dt * 20;
     gold.mesh.scale.setScalar(TOON[TRASH[gold.kind].tier] * 1.4 * (1 - k * 0.85));
     if (k >= 1) {
-      const c = Math.max(10, G.gear(s).bin * 1.5) * G.creditMult(s);
+      const c = Math.max(G.gear(s).tier === 0 ? 0 : 10, G.gear(s).bin * 1.5) * G.creditMult(s); // Bocchetta: premio piccolo
       s.kg += c;
       s.fun.golden++;
       for (const m of s.fun.missions) if (m.kind === 'gold') m.got++;
@@ -1054,7 +1056,7 @@ function updateRobots(dt: number) {
 /** Un rifiuto tolto "fuori scena" (robot di altre zone, gioco chiuso). */
 function abstractItem(it: Item) {
   view.hide(it.id);
-  if (it.id >= BIG_BASE) terrain.bigGone(it.id - BIG_BASE);
+  if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
 }
 
 // ---------- Bidino: movimento e risucchio ----------
@@ -1105,11 +1107,16 @@ function updatePlayer(dt: number) {
       nz = P.z;
     }
   }
-  // non si attraversano gli ingombranti che non si riescono ad aspirare
+  // non si attraversano gli ingombranti che non si riescono ad aspirare (Cingo ci passa sopra: rollOver = quanto sale)
+  let rollOver = 0;
   field.near(nx, nz, 2.5, (it) => {
     const t = TRASH[it.kind];
     if (t.tier < 4 || t.tier <= g.tier) return;
     const dx = nx - it.x, dz = nz - it.z, d = Math.hypot(dx, dz), r = t.size * 0.9 + 0.4;
+    if (G.rollsOver(s)) {
+      if (d < r) rollOver = Math.max(rollOver, Math.sin(Math.min(1, 1 - d / r) * Math.PI * 0.5) * Math.min(0.9, t.size * 0.6));
+      return;
+    }
     if (d < r && d > 1e-3) {
       nx = it.x + (dx / d) * r;
       nz = it.z + (dz / d) * r;
@@ -1128,7 +1135,7 @@ function updatePlayer(dt: number) {
   const rt = root();
   hop = Math.max(0, hop - dt * 1.6);
   const hk = 1 - hop;
-  rt.position.set(P.x, groundY(P.x, P.z) + (hop > 0 ? Math.sin(hk * Math.PI) * 1.2 : 0), P.z);
+  rt.position.set(P.x, groundY(P.x, P.z) + (hop > 0 ? Math.sin(hk * Math.PI) * 1.2 : 0) + rollOver, P.z);
   rt.rotation.y = P.h + (hop > 0 ? hk * Math.PI * 2 : 0);
 
   // risucchio
@@ -1136,7 +1143,7 @@ function updatePlayer(dt: number) {
   let mine = 0, mineKg = 0;
   for (const f of flyers)
     if (f.by === 'me') {
-      mine++;
+      if (!(g.tier > 0 && TRASH[f.kind].tier === 0)) mine++; // minuzie: fuori dal flusso degli attrezzi veri (vedi sotto)
       mineKg += f.kg;
     }
   const full = s.bin + mineKg >= g.bin * 0.999;
@@ -1165,13 +1172,18 @@ function updatePlayer(dt: number) {
     const nz = toolModel.nozzle;
     const to = () => nz.getWorldPosition(new THREE.Vector3());
     let space = g.bin - s.bin - mineKg;
+    // le minuzie (forza 0) con un attrezzo vero volano dentro in più, senza occupare il flusso (fino a 2× flusso a frame)
+    let freeMicro = g.tier > 0 ? g.flow * 2 : 0;
     for (const it of cand) {
-      if (room <= 0) break;
+      if (room <= 0 && freeMicro <= 0) break;
+      const micro = freeMicro > 0 && TRASH[it.kind].tier === 0;
+      if (room <= 0 && !micro) continue;
       const kg = TRASH[it.kind].kg;
       if (kg > space && (s.bin + mineKg > 0 || kg > g.bin * 1.5)) continue; // non ci sta: prima si scarica
       launch(it, 'me', to, g.pull, g.radius, g.tier);
       space -= kg;
-      room--;
+      if (micro) freeMicro--;
+      else room--;
     }
     if (heavy && !cand.length && now - heavyHintAt > 6) {
       heavyHintAt = now;
@@ -1278,7 +1290,10 @@ function floatAt(x: number, z: number, text: string, big: boolean) {
 // ---------- camera ----------
 function updateCamera(dt: number) {
   const g = G.gear(s);
-  const base = (toolModel?.mount === 'ride' ? 9 : 5.5) + g.radius * 0.7;
+  // apertura: con gli attrezzi piccoli la camera sta bassa e vicina (Bidino minuscolo, il mondo enorme); si allarga
+  // con la portata fino al Dysan, poi come prima. small: 0 Bocchetta … 1 da portata 2,6 m in su
+  const small = THREE.MathUtils.smoothstep(g.radius, 0.8, 2.6);
+  const base = THREE.MathUtils.lerp(2.9, (toolModel?.mount === 'ride' ? 9 : 5.5) + g.radius * 0.7, small);
   const dist = base * zoom * (1 + cam.lift * 6);
   // senza toccare la camera per un po', si rimette dietro a Bidino quando cammina
   if (now - cam.dragAt > 1.5 && P.speed > 1 && !(mouseSuck || keySuck)) {
@@ -1287,12 +1302,14 @@ function updateCamera(dt: number) {
     d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.yaw += d * Math.min(1, dt * 0.8);
   }
-  const pitch = cam.pitch + cam.lift * (1.2 - cam.pitch);
-  cam.target.lerp(_v.set(P.x, groundY(P.x, P.z) + 1.1 + g.radius * 0.08, P.z), Math.min(1, dt * 10));
+  const pitch = cam.pitch - 0.14 * (1 - small) + cam.lift * (1.2 - cam.pitch);
+  cam.target.lerp(_v.set(P.x, groundY(P.x, P.z) + THREE.MathUtils.lerp(0.55, 1.1 + g.radius * 0.08, small), P.z), Math.min(1, dt * 10));
   const cp = Math.cos(pitch);
   camera.position.set(cam.target.x + Math.sin(cam.yaw) * cp * dist, cam.target.y + Math.sin(pitch) * dist, cam.target.z + Math.cos(cam.yaw) * cp * dist);
   const gy = groundY(camera.position.x, camera.position.z) + 0.6;
   if (camera.position.y < gy) camera.position.y = gy;
+  // la camera bassa dell'apertura non entra nel rifugio (casetta 5,6 × 4 m, alta ~3,5): passa sopra il tetto
+  if (Math.abs(camera.position.x) < 3.2 && camera.position.z > -4.4 && camera.position.z < 0.4) camera.position.y = Math.max(camera.position.y, groundY(0, 0) + 4);
   if (shake > 0.001) {
     camera.position.x += (Math.random() - 0.5) * shake * 0.3;
     camera.position.y += (Math.random() - 0.5) * shake * 0.3;
@@ -1391,8 +1408,9 @@ const bot = {
       tx = st.x;
       tz = st.z;
     } else {
-      this.a += 0.004;
-      const r = 6 + this.a * 4;
+      // il bersaglio gira al passo di Bidino (con la Bocchetta lenta non lo seminava), spire ~3 m
+      const r = 10 + this.a * 1.5;
+      this.a += Math.min(0.004, (G.gear(s).speed * 0.7) / 60 / (3 * r));
       tx = Math.cos(this.a * 3) * r;
       tz = Math.sin(this.a * 3) * r;
     }
@@ -1468,7 +1486,7 @@ $('mute').addEventListener('click', muteBtn);
 $('mute').setAttribute('aria-pressed', String(isMuted()));
 $('mute').textContent = isMuted() ? 'Muto' : 'Audio';
 
-const TOOL_IC = ['1', '2', '3', '4', '5', '6', '∞'];
+const TOOL_IC = ['0', '1', '2', '3', '4', '5', '6', '∞'];
 function renderToolCard() {
   const i = TOOLS.findIndex((t) => t.id === s.tool), g = G.gear(s);
   $('toolIc').textContent = TOOL_IC[i] || '1';
@@ -1597,7 +1615,7 @@ function renderShop(force: boolean) {
     pane.appendChild(p);
   };
   if (tab === 'attrezzi') {
-    note('Ogni attrezzo ha una forza: aspira i rifiuti fino a quella taglia. 1 lattine, 2 sacchi e scatole, 3 gomme e sedie, 4 frigo e divani, 5 auto, 6 container.');
+    note('Ogni attrezzo ha una forza: aspira i rifiuti fino a quella taglia. 0 polvere e briciole, 1 lattine, 2 sacchi e scatole, 3 gomme e sedie, 4 frigo e divani, 5 auto, 6 container.');
     TOOLS.forEach((t, i) => {
       const own = s.tools.includes(t.id), cur = s.tool === t.id;
       const prevOwned = i === 0 || s.tools.includes(TOOLS[i - 1].id);
@@ -1693,7 +1711,7 @@ function renderShop(force: boolean) {
       pane.appendChild(d);
     }
   } else if (tab === 'personaggi') {
-    note('Chi guida l’aspirapolvere. Stessi attrezzi, stessa forza: cambia solo chi lo fa (e con che stile).');
+    note('Chi guida l’aspirapolvere. Stessi attrezzi, stessa forza; ognuno ha il suo stile (e Cingo un bonus).');
     for (const c of G.CHARS) {
       const own = s.chars.includes(c.id), cur = s.char === c.id;
       row({
@@ -1839,6 +1857,22 @@ function thumb(kind: 'tool' | 'robot' | 'trash' | 'char', id: string): string {
   }
 }
 
+// ---------- tutorial dell'apertura (src/tutorial.ts) ----------
+const tut = createTutorial({
+  s: () => s,
+  hasPad,
+  shopOpen: () => !$('shop').hidden,
+  station: () => {
+    const { st } = nearestStation();
+    return { x: st.x, z: st.z, y: groundY(st.x, st.z) };
+  },
+  toScreen: (x, y, z) => {
+    const v = _v.set(x, y, z).project(camera), r = canvas.getBoundingClientRect();
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, behind: v.z > 1 };
+  },
+  save: () => void save(),
+});
+
 // ---------- salvataggio ----------
 let saving = false;
 async function save(remote = false, keepalive = false) {
@@ -1957,6 +1991,7 @@ function frame(t: number) {
       workAt = now;
     }
     mark('work');
+    tut.update(dt);
   } else {
     bidino.anim(now, dt, { speed: 0, sucking: false, riding: toolModel?.mount === 'ride' });
     toolModel?.anim(now, dt, { speed: 0, sucking: false, power: 0 });
@@ -2080,6 +2115,8 @@ async function boot() {
     s = G.fresh();
     away = 0;
   }
+  G.migrate(s);
+  if (q.has('notut')) s.tut = G.TUT_DONE; // test: senza tutorial
   if (q.has('give')) s.kg += Number(q.get('give')) || 1e6;
   if (q.get('tool')) {
     const t = TOOLS.find((x) => x.id === q.get('tool'));
@@ -2143,7 +2180,7 @@ async function boot() {
     workAt = now;
     canvas.focus();
     if (away > 5) await catchUp(away, fromServer);
-    if (s.total === 0) toast('Tieni premuto per aspirare. Quando il cestino è pieno, scaricalo all’isola ecologica accanto al rifugio.');
+    if (s.total === 0 && !tut.active()) toast('Tieni premuto per aspirare. Quando il cestino è pieno, scaricalo all’isola ecologica accanto al rifugio.');
   };
   play.onclick = go;
   if (q.has('play') || q.has('bot')) go();
@@ -2156,5 +2193,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
+  get s() { return s; }, field, P, G, cam, save, flyers, tut, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
 };

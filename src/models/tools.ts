@@ -391,6 +391,8 @@ const damp = (cur: number, to: number, k: number, dt: number) => cur + (to - cur
 
 export function makeTool(id: string): ToolModel {
   switch (id) {
+    case 'bocchetta':
+      return makeBocchetta();
     case 'mani':
       return makeMani();
     case 'dysan':
@@ -454,6 +456,52 @@ function makeMani(): ToolModel {
       open = damp(open, target, 14, dt);
       for (const f of fingers) f.rotation.x = -open;
       led.emissiveIntensity = s.sucking ? 2.5 + Math.sin(t * 20) : 1.2;
+    },
+  };
+}
+
+// ---------- Bocchetta: il beccuccio di serie (forza 0), tubetto corto verso terra e lancia piatta ----------
+function makeBocchetta(): ToolModel {
+  const g = new THREE.Group();
+  const grey = mat(0x8a8f99, { rough: 0.5 }), d = dark(), steel = chrome(), yellow = mat(0xe9b13a);
+  const led = ownGlow(0x5dff8a, 1.2);
+  // polsino col motorino a ventola
+  g.add(mesh(cyl(0.032, 0.035, 0.055, 14), grey, { p: [0, 0, 0], r: [PI / 2, 0, 0] }));
+  g.add(mesh(torus(0.034, 0.005, 6, 16), yellow, { p: [0, 0, 0.02] }));
+  g.add(mesh(cyl(0.022, 0.022, 0.03, 12), d, { p: [0, 0.036, -0.005] }));
+  g.add(mesh(cyl(0.005, 0.005, 0.008, 8), led, { p: [0.012, 0.053, 0.0] }, false));
+  const fan = group([], { p: [0, 0.052, -0.005] });
+  for (let i = 0; i < 4; i++) fan.add(mesh(box(0.03, 0.002, 0.007), steel, { r: [0, (i * PI) / 4, 0] }, false));
+  g.add(fan);
+  // tubetto corrugato che scende davanti, poi la lancia piatta a filo del pavimento
+  const tip: [number, number, number] = [0, FLOOR + 0.06, 0.2];
+  const pts: [number, number, number][] = [[0, -0.01, 0.03], [0, -0.06, 0.09], [0, -0.17, 0.15], [0, tip[1] + 0.05, tip[2] - 0.02]];
+  g.add(mesh(cable(pts, 0.013, 16, 8), d));
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
+  for (let i = 1; i < 6; i++) {
+    const c = curve.getPoint(i / 6), tg = curve.getTangent(i / 6);
+    const ring = mesh(torus(0.0135, 0.0025, 4, 10), grey, { p: [c.x, c.y, c.z] }, false);
+    ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tg);
+    g.add(ring);
+  }
+  const lance = group([], { p: [tip[0], tip[1] + 0.03, tip[2]], r: [0.9, 0, 0] });
+  lance.add(mesh(cyl(0.014, 0.016, 0.03, 12), yellow, { p: [0, 0.015, 0] }));
+  lance.add(mesh(rbox(0.05, 0.05, 0.012, 0.005, 2), yellow, { p: [0, -0.02, 0] }));
+  lance.add(mesh(box(0.042, 0.003, 0.006), d, { p: [0, -0.045, 0] }, false));
+  g.add(lance);
+  const nozzle = nozzleAt(g, [0, tip[1] - 0.02, tip[2] + 0.04]);
+  let spin = 0, hum = 0;
+  return {
+    group: g,
+    nozzle,
+    mount: 'hand',
+    anim(t, dt, s) {
+      spin += dt * (s.sucking ? 40 : 3);
+      fan.rotation.y = spin;
+      hum = damp(hum, s.sucking ? 1 : 0, 10, dt);
+      lance.position.x = tip[0] + Math.sin(t * 47) * 0.002 * hum;
+      lance.rotation.z = Math.sin(t * 9) * 0.06 * hum;
+      led.emissiveIntensity = s.sucking ? 2.4 + Math.sin(t * 20) : 1.1;
     },
   };
 }
