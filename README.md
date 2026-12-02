@@ -14,7 +14,8 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
 - Feeling della raccolta: ogni rifiuto ha un materiale (metallo, plastica, vetro, carta, morbido, gomma,
   elettronica) col suo suono; i pezzi resistono (si inclinano, tremano, si stirano) e si strappano da terra con zolle
-  e polvere; la combo suona note che salgono sull'accordo della musica, e la musica aggiunge charleston, cassa,
+  e polvere; la combo suona note che salgono sull'accordo della musica ("Tutto Pulito!", funk-pop chiptune a 112 BPM
+  in Re maggiore, strofe A/B e pausa, `src/audio.ts`), e la musica aggiunge charleston, cassa,
   arpeggio e rullante con la combo e in frenesia. Vibrazione sul telefono (Android) ai colpi grossi e allo scarico.
 - Gamification: livelli con titoli (xp = kg), combo con parole crescenti e bonus crediti fino a +60%, frenesia
   "SUPER ASPIRA!" a combo 80 (portata ×1,5, flusso ×2 per 9 s), 3 missioni a rotazione con premio, rifiuti d'oro
@@ -23,6 +24,12 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   di rifiuti sopra Bidino, farfalle e uccelli dove è pulito, salto di Bidino e FOV a ogni colpo grosso.
 - Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
+- Stile (scheda dello shop): 8 cappelli, 7 vernici, 4 scie per Bidino e Cingo; si sbloccano con livelli, trofei,
+  rifiuti d'oro trovati o si comprano coi crediti (`src/cosmetics.ts`, modelli in `src/models/accessories.ts`,
+  scie in `src/trail.ts`). Test: `?hat=corona&paint=oro&trail=arcobaleno`.
+- Robot che crescono: più robot di un tipo hai, più quel tipo sale di livello (2 a 5, 3 a 15, 4 a 30, 5 a 60):
+  più grandi, distintivo col numero, finiture cromate (oro dal 4), lampeggiante, alettone, spazzole in più, e +10% di
+  kg/s a livello (anche a gioco chiuso).
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso
   (60%, 100% con "Turni di notte"). Il server salva lo stato e i kg/s dei robot; al ritorno dice quanto tempo è
   passato col suo orologio e il gioco mostra il recupero con il mondo che si pulisce sotto gli occhi.
@@ -53,7 +60,7 @@ animate facendo girare l'animazione); la risoluzione cala da sola se i frame ral
 - `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk (culling + LOD), `src/nature.ts` la rinascita
 - `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `cingo.ts`, `tools.ts`, `robots.ts`, `trees.ts`
   (11 alberi: querce, platano, abeti, betulle, cipressi, pioppo, salice), `optimize.ts`
-  (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
+  (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`; livelli della musica: `tools/audio-check.html`)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli
 - `src/main.ts` render, Bidino, risucchio, robot, HUD e shop; `src/props.ts` rifugio e recinto
 - `src/old/` la vecchia versione idle (riferimento)

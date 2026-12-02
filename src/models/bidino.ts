@@ -11,6 +11,8 @@ export type BidinoModel = {
   /** Punto dove si aggancia l'attrezzo: davanti a destra, all'altezza del braccio. +Z avanti, scala 1. */
   hand: THREE.Object3D;
   body: THREE.Object3D;
+  /** Punto del cappello (src/models/accessories.ts): in cima al coperchio, y in su, scala 1 (metri). */
+  head: THREE.Object3D;
   anim(t: number, dt: number, s: BidinoState): void;
 };
 
@@ -154,7 +156,12 @@ export function makeBidino(): BidinoModel {
 
   // germoglio (il ricordo del vecchio Bidino)
   const sprout = group([], { p: [-0.14, BUCKET_H + 0.06, 0.1] });
+  sprout.name = 'sprout'; // col cappello si nasconde
   shake.add(sprout);
+  // aggancio del cappello: centro del coperchio a cupola, scala annullata (il cappello è in metri)
+  const head = group([], { p: [0, BUCKET_H + 0.1, 0], s: 1 / S });
+  head.name = 'head';
+  shake.add(head);
   sprout.add(mesh(cyl(0.03, 0.035, 0.04, 10), mat(0x6a4a2a), {}));
   sprout.add(mesh(cyl(0.008, 0.01, 0.12, 5), mat(0x5aa83a), { p: [0, 0.07, 0] }));
   for (const k of [-1, 1]) sprout.add(mesh(sphere(0.045, 8, 6), mat(0x7cd04a, { rough: 0.6 }), { p: [k * 0.045, 0.13, 0], r: [0, 0, k * 0.45], s: [1.3, 0.35, 0.8] }, false));
@@ -257,5 +264,5 @@ export function makeBidino(): BidinoModel {
     bail.rotation.x = -1.05 + bailA;
   };
   anim(0, 0.016, { speed: 0, sucking: false, riding: false });
-  return { group: g, hand, body, anim };
+  return { group: g, hand, body, head, anim };
 }

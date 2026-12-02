@@ -2,6 +2,8 @@
 //   bun build tools/preview-gear.ts --outfile tools/out/preview-gear.js --target browser
 // Query: ?bidino&tool=dysan · ?char=cingo&tool=kercher · ?robot=camion · ?all · &suck · &t=2 (tempo fermo) · &speed=3
 //        &cam=az,el,dist · &power=1 · &pile (o &pile=0.5: il mucchio di rifiuti come in gioco, pieno o a metà)
+// Stile: &hat=corona&paint=oro (su ?bidino / ?char=cingo / ?chars) · ?hats (tutti i cappelli in fila, &char=cingo)
+//        · ?paints (tutte le vernici in fila) · robot che crescono: ?robot=camion&lvl=3 · ?robot=camion&lvls (1..5)
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { makeBidino } from '../src/models/bidino';
@@ -10,6 +12,8 @@ import { trashGeometry, trashMaterial } from '../src/models/trash';
 import { makeTool, triCount } from '../src/models/tools';
 import { makeRobot } from '../src/models/robots';
 import { TOOLS, BOTS } from '../src/data';
+import { dressChar, decorateRobot } from '../src/models/accessories';
+import { HATS, PAINTS } from '../src/cosmetics';
 
 THREE.ColorManagement.enabled = true;
 const q = new URLSearchParams(location.search);
@@ -48,7 +52,7 @@ const root = new THREE.Group();
 scene.add(root);
 const lines: string[] = [];
 
-type Char = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; anim(t: number, dt: number, s: { speed: number; sucking: boolean; riding: boolean }): void };
+type Char = { group: THREE.Group; hand: THREE.Object3D; body: THREE.Object3D; pile?: THREE.Object3D; head?: THREE.Object3D; anim(t: number, dt: number, s: { speed: number; sucking: boolean; riding: boolean }): void };
 const CHARS: Record<string, () => Char> = { bidino: makeBidino, cingo: makeCingo };
 /** Il mucchio come lo costruisce main.ts (nello spazio del corpo di Bidino, scala 0,5). */
 function pileOn(c: Char, fill: number) {
@@ -65,9 +69,10 @@ function pileOn(c: Char, fill: number) {
   });
   (c.pile || c.body).add(pile);
 }
-function bidinoWith(toolId: string | null, charId = 'bidino') {
+function bidinoWith(toolId: string | null, charId = 'bidino', hat = q.get('hat') || '', paint = q.get('paint') || 'base') {
   const g = new THREE.Group();
   const b = (CHARS[charId] || makeBidino)();
+  const hatAnim = dressChar(b, charId, hat, paint);
   if (q.has('pile')) pileOn(b, Number(q.get('pile') || 1));
   const tool = toolId ? makeTool(toolId) : null;
   if (tool && tool.mount === 'ride') {
@@ -80,14 +85,15 @@ function bidinoWith(toolId: string | null, charId = 'bidino') {
   const riding = tool?.mount === 'ride';
   anims.push((t, dt) => {
     b.anim(t, dt, { speed, sucking, riding });
+    hatAnim?.(t, dt, speed, sucking);
     tool?.anim(t, dt, { speed, sucking, power });
   });
   const nb = triCount(b.group) - (tool && !riding ? triCount(tool.group) : 0);
   lines.push(`${charId}${toolId ? '+' + toolId : ''}: ${charId} ${riding ? triCount(b.group) : nb} tris${tool ? `, ${toolId} ${riding ? triCount(tool.group) - triCount(b.group) : triCount(tool.group)} tris (${tool.mount})` : ''}`);
   return g;
 }
-function robot(id: string) {
-  const r = makeRobot(id);
+function robot(id: string, lvl = Number(q.get('lvl') || 1)) {
+  const r = decorateRobot(makeRobot(id), lvl);
   const g = new THREE.Group();
   g.add(r.group);
   if (r.hover) r.group.position.y = r.hover;
@@ -123,6 +129,25 @@ if (q.has('all')) {
     x += w * 1.25;
     root.add(g);
   }
+} else if (q.has('robot') && q.has('lvls')) {
+  // lo stesso robot ai livelli 1..5
+  let x = 0;
+  for (let l = 1; l <= 5; l++) {
+    const g = robot(q.get('robot')!, l);
+    const w = new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3()).x;
+    g.position.x = x + w / 2;
+    x += w * 1.25;
+    root.add(g);
+  }
+} else if (q.has('hats') || q.has('paints')) {
+  // tutti i cappelli (o tutte le vernici) sul personaggio, in fila
+  const list = q.has('hats') ? HATS : PAINTS;
+  list.forEach((c, i) => {
+    const g = q.has('hats') ? bidinoWith(q.get('tool'), q.get('char') ?? 'bidino', c.id) : bidinoWith(q.get('tool'), q.get('char') ?? 'bidino', q.get('hat') || '', c.id);
+    g.position.x = (i % 4) * 1.1;
+    g.position.z = -Math.floor(i / 4) * 1.3;
+    root.add(g);
+  });
 } else if (q.has('robot')) {
   const g = robot(q.get('robot')!);
   marker(g);

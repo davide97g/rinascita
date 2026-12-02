@@ -1,11 +1,12 @@
 // Suoni e musica generati con Web Audio, nessun file esterno.
-// Musica: "Germogli", ninna nanna originale in Re maggiore (pad morbido, kalimba, basso di legno).
-// Il suono segue il mondo: nella discarica vento e ronzio di fabbrica, filtro scuro e kalimba rada;
-// man mano che la terra rinasce il filtro si apre, la kalimba riempie la frase, arrivano uccellini e grilli.
+// Musica: "Tutto Pulito!", funk-pop da chiptune originale in Re maggiore a 112 BPM (vedi la sezione musica).
+// Il suono segue il mondo: nella discarica vento e ronzio di fabbrica e strumenti filtrati scuri;
+// man mano che la terra rinasce il filtro si apre, i campanelli si fanno avanti, arrivano uccellini e grilli.
 
 let ctx: AudioContext | null = null;
 let master: GainNode, musicBus: GainNode, sfxBus: GainNode, ambBus: GainNode;
-let padFilter: BiquadFilterNode;
+let toneFilter: BiquadFilterNode; // filtro degli strumenti della musica (si apre col mondo e con la combo)
+let echoIn: GainNode; // mandata all'eco (tema)
 let noiseBuf: AudioBuffer;
 let wind: { g: GainNode; f: BiquadFilterNode } | null = null;
 let hum: GainNode | null = null;
@@ -20,7 +21,8 @@ try {
 } catch {}
 
 const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
-const t0 = () => (ctx ? ctx.currentTime : 0);
+let tOff = 0; // solo per il rendering offline degli effetti
+const t0 = () => (ctx ? ctx.currentTime + tOff : 0);
 
 export function initAudio() {
   if (ctx) {
@@ -30,23 +32,50 @@ export function initAudio() {
   const AC = window.AudioContext || (window as any).webkitAudioContext;
   if (!AC) return;
   ctx = new AC();
+  buildGraph();
+  startMusic();
+  setLife(life);
+}
+/** Bus, filtri, eco, rumori continui (vento, ronzio, risucchio) sul contesto corrente. */
+function buildGraph() {
+  if (!ctx) return;
   master = ctx.createGain();
   master.gain.value = muted ? 0 : VOL;
   master.connect(ctx.destination);
+  // la musica passa da un compressore dolce: sta sotto gli effetti e non salta mai
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -34;
+  comp.knee.value = 12;
+  comp.ratio.value = 2.5;
+  comp.attack.value = 0.01;
+  comp.release.value = 0.2;
   musicBus = ctx.createGain();
-  musicBus.gain.value = 0.22;
-  musicBus.connect(master);
+  musicBus.gain.value = 0.05;
+  musicBus.connect(comp).connect(master);
   sfxBus = ctx.createGain();
   sfxBus.gain.value = 0.6;
   sfxBus.connect(master);
   ambBus = ctx.createGain();
   ambBus.gain.value = 0.5;
   ambBus.connect(master);
-  padFilter = ctx.createBiquadFilter();
-  padFilter.type = 'lowpass';
-  padFilter.frequency.value = 700;
-  padFilter.Q.value = 0.4;
-  padFilter.connect(musicBus);
+  toneFilter = ctx.createBiquadFilter();
+  toneFilter.type = 'lowpass';
+  toneFilter.frequency.value = 700;
+  toneFilter.Q.value = 0.5;
+  toneFilter.connect(musicBus);
+  // eco a ottavo puntato sul tema, scura
+  {
+    const dl = ctx.createDelay(1), fb = ctx.createGain(), lp = ctx.createBiquadFilter(), wet = ctx.createGain();
+    dl.delayTime.value = STEP * 3;
+    fb.gain.value = 0.3;
+    lp.type = 'lowpass';
+    lp.frequency.value = 2200;
+    wet.gain.value = 0.3;
+    echoIn = ctx.createGain();
+    echoIn.connect(dl);
+    dl.connect(lp).connect(fb).connect(dl);
+    lp.connect(wet).connect(toneFilter);
+  }
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -108,8 +137,6 @@ export function initAudio() {
     o.start();
     suck = { g, f, o };
   }
-  startMusic();
-  setLife(life);
 }
 let suck: { g: GainNode; f: BiquadFilterNode; o: OscillatorNode } | null = null;
 /** Motore dell'attrezzo: on = sta aspirando, load = quanta roba in volo (0..1), size = taglia attrezzo (0..1). */
@@ -139,7 +166,7 @@ export function setLife(c: number) {
   wind!.g.gain.setTargetAtTime(0.16 * (1 - c) ** 1.5, t, 0.5);
   wind!.f.frequency.setTargetAtTime(300 + 200 * Math.sin(t * 0.13) ** 2, t, 1);
   hum!.gain.setTargetAtTime(0.05 * Math.max(0, 1 - c * 1.6), t, 0.5);
-  padFilter.frequency.setTargetAtTime(650 + 2600 * c, t, 0.6);
+  toneFilter.frequency.setTargetAtTime(toneHz(), t, 0.6);
 }
 
 // ---------- strumenti ----------
@@ -172,7 +199,7 @@ function pad(ms: number[], t: number, dur: number) {
       g.gain.setValueAtTime(0.0001, t);
       g.gain.linearRampToValueAtTime(0.05, t + dur * 0.35);
       g.gain.linearRampToValueAtTime(0.0001, t + dur * 1.05);
-      o.connect(g).connect(padFilter);
+      o.connect(g).connect(toneFilter);
       o.start(t);
       o.stop(t + dur * 1.1);
     }
@@ -287,72 +314,297 @@ function hitMat(mat: string, tier: number, t: number, v = 1) {
 }
 
 // ---------- musica ----------
-// Accordi (2 battute ciascuno): Re maj7, Si-7, Sol maj7, La6. Kalimba sulla pentatonica di Re.
-const CHORDS = [
-  { pad: [62, 66, 69, 73], bass: 38, tones: [62, 66, 69, 73, 74, 78] },
-  { pad: [59, 62, 66, 69], bass: 35, tones: [59, 62, 66, 69, 71, 74] },
-  { pad: [55, 59, 62, 66], bass: 31, tones: [62, 66, 67, 71, 74, 78] },
-  { pad: [57, 61, 64, 66], bass: 33, tones: [61, 64, 66, 69, 73, 76] },
+// "Tutto Pulito!": funk-pop da chiptune, 112 BPM, Re maggiore, griglia di sedicesimi con un filo di swing.
+// Strofa A (8 battute, Re Si- Sol La ×2) col tema saltellante, A2 = tema con la terza sotto e campanelli,
+// B (Sol La Fa#- Si- Mi- La Re La) più cantabile e alto, pausa (Si- Sol Re La a mezzo tempo: pad, campanelli,
+// basso lungo, rullata e salita di rumore che rilancia). Giro: intro, A, A2, B, A, pausa, B, A2, poi da A.
+// Sempre: basso funk, accordi a stacchetto in levare, cassa leggera, battimani, shaker. Con la combo (drive)
+// arrivano charleston, cassa dritta, arpeggio a sedicesimi, rullante e piatto in frenesia.
+type Chord = { stab: number[]; pad: number[]; bass: number; tones: number[] };
+// tones: note dell'accordo in salita (la nota della combo, sfx.hit, ci sale sopra)
+const CHORDS: Chord[] = [
+  { stab: [62, 66, 69], pad: [62, 66, 69, 73], bass: 38, tones: [62, 66, 69, 74, 78, 81] }, // 0 Re
+  { stab: [62, 66, 71], pad: [59, 62, 66, 69], bass: 35, tones: [59, 62, 66, 71, 74, 78] }, // 1 Si-
+  { stab: [62, 67, 71], pad: [55, 59, 62, 66], bass: 31, tones: [62, 67, 71, 74, 79, 83] }, // 2 Sol
+  { stab: [61, 64, 69], pad: [57, 61, 64, 67], bass: 33, tones: [61, 64, 69, 73, 76, 81] }, // 3 La
+  { stab: [61, 66, 69], pad: [54, 57, 61, 64], bass: 30, tones: [61, 66, 69, 73, 78, 81] }, // 4 Fa#-
+  { stab: [64, 67, 71], pad: [52, 55, 59, 62], bass: 40, tones: [64, 67, 71, 76, 79, 83] }, // 5 Mi-
 ];
-// motivi in gradi della lista "tones", 8 ottavi a battuta, -1 = pausa
-const MOTIFS = [
-  [2, -1, 3, -1, 4, -1, 3, -1],
-  [4, -1, -1, 3, 2, -1, 0, -1],
-  [1, -1, 2, 3, -1, -1, 2, -1],
-  [3, -1, 5, -1, 4, 3, -1, -1],
-  [0, -1, -1, -1, 2, -1, 1, -1],
-  [5, -1, 4, -1, 3, -1, 1, -1],
+const D = 0, Bm = 1, G_ = 2, A_ = 3, Fm = 4, Em = 5;
+/** Nota: [sedicesimo, midi, durata in sedicesimi]. Una battuta = lista di note. */
+type N = [number, number, number];
+const MEL_A: N[][] = [
+  [[0, 69, 2], [2, 74, 2], [4, 78, 3], [7, 76, 1], [8, 74, 2], [10, 78, 2], [12, 81, 4]],
+  [[2, 83, 2], [4, 81, 2], [6, 78, 2], [8, 74, 3], [11, 76, 1], [12, 78, 4]],
+  [[0, 71, 2], [2, 74, 2], [4, 79, 3], [7, 78, 1], [8, 79, 2], [10, 81, 2], [12, 83, 4]],
+  [[0, 81, 3], [3, 79, 1], [4, 78, 2], [6, 76, 2], [8, 73, 4], [14, 69, 2]],
+  [[0, 74, 2], [2, 78, 2], [4, 81, 3], [7, 78, 1], [8, 86, 4], [12, 85, 2], [14, 83, 2]],
+  [[0, 83, 3], [3, 81, 1], [4, 78, 2], [6, 81, 2], [8, 83, 2], [10, 81, 2], [12, 78, 4]],
+  [[0, 79, 2], [2, 78, 2], [4, 76, 2], [6, 74, 2], [8, 71, 2], [10, 74, 2], [12, 79, 2], [14, 78, 2]],
+  [[0, 76, 4], [4, 73, 2], [6, 76, 2], [8, 81, 6]],
 ];
-const PHRASE = [0, 1, 2, 4, 3, 1, 5, 4]; // una battuta per voce, 8 battute
-const BPM = 76, EIGHTH = 60 / BPM / 2;
+const MEL_B: N[][] = [
+  [[0, 83, 4], [4, 81, 2], [6, 79, 2], [8, 81, 2], [10, 83, 2], [12, 86, 4]],
+  [[0, 85, 6], [6, 83, 2], [8, 81, 4], [12, 76, 4]],
+  [[0, 81, 4], [4, 78, 2], [6, 81, 2], [8, 85, 4], [12, 83, 2], [14, 81, 2]],
+  [[0, 83, 6], [6, 78, 2], [8, 74, 4], [12, 78, 4]],
+  [[0, 79, 4], [4, 76, 2], [6, 79, 2], [8, 83, 4], [12, 81, 2], [14, 79, 2]],
+  [[0, 81, 4], [4, 85, 2], [6, 88, 2], [8, 85, 4], [12, 83, 2], [14, 85, 2]],
+  [[0, 86, 8], [8, 81, 2], [10, 78, 2], [12, 81, 2], [14, 86, 2]],
+  [[0, 85, 4], [4, 83, 2], [6, 81, 2], [8, 76, 2], [10, 78, 2], [12, 79, 2], [14, 73, 2]],
+];
+// basso: [sedicesimo, intervallo dalla fondamentale, durata]
+const BASS_FUNK: N[] = [[0, 0, 2], [3, 0, 1], [4, 12, 2], [7, 0, 1], [8, 0, 2], [10, 12, 1], [11, 0, 1], [12, 7, 2], [14, 12, 2]];
+const BASS_DRIVE: N[] = [[0, 0, 1], [2, 12, 1], [4, 0, 1], [6, 12, 1], [8, 0, 1], [10, 12, 1], [12, 0, 1], [14, 7, 1]];
+type Sec = { id: 'I' | 'A' | 'A2' | 'B' | 'BR'; chords: number[] };
+const SEC: Record<Sec['id'], Sec> = {
+  I: { id: 'I', chords: [D, Bm, G_, A_] },
+  A: { id: 'A', chords: [D, Bm, G_, A_, D, Bm, G_, A_] },
+  A2: { id: 'A2', chords: [D, Bm, G_, A_, D, Bm, G_, A_] },
+  B: { id: 'B', chords: [G_, A_, Fm, Bm, Em, A_, D, A_] },
+  BR: { id: 'BR', chords: [Bm, G_, D, A_] },
+};
+const ORDER: Sec['id'][] = ['I', 'A', 'A2', 'B', 'A', 'BR', 'B', 'A2'];
+/** Il brano battuta per battuta; dopo la fine si riparte dalla prima A (l'intro solo all'inizio). */
+const SONG = ORDER.flatMap((id) => SEC[id].chords.map((c, bar) => ({ sec: id, bar, chord: c })));
+const LOOP_AT = SEC.I.chords.length;
+const BPM = 112, STEP = 60 / BPM / 4, SWING = 0.12;
+/** Scala di Re maggiore: la terza sotto per la seconda voce di A2. */
+const SCALE = [0, 2, 4, 5, 7, 9, 11].map((x) => (x + 2) % 12);
+function thirdBelow(m: number) {
+  for (let k = 3; k <= 4; k++) if (SCALE.includes((((m - k) % 12) + 12) % 12)) return m - k;
+  return m - 3;
+}
 let step = 0, nextAt = 0;
+let timer: ReturnType<typeof setInterval> | null = null;
 function startMusic() {
   nextAt = t0() + 0.2;
-  setInterval(schedule, 90);
+  step = 0;
+  if (!timer) timer = setInterval(schedule, 90);
 }
 function schedule() {
   if (!ctx || ctx.state !== 'running') return;
-  while (nextAt < ctx.currentTime + 0.3) {
-    const bar = Math.floor(step / 8) % 8, inBar = step % 8;
-    chord = Math.floor(bar / 2);
-    const ch = CHORDS[chord];
-    drums(inBar, nextAt, ch);
-    if (inBar === 0 && bar % 2 === 0) pad(ch.pad, nextAt, EIGHTH * 16);
-    if (inBar === 0 || (inBar === 4 && life > 0.4)) bass(ch.bass + (inBar === 4 ? 7 : 0), nextAt);
-    const deg = MOTIFS[PHRASE[bar]][inBar];
-    // nella discarica la kalimba suona solo le note forti; rinascendo riempie tutta la frase
-    const keep = deg >= 0 && (inBar % 4 === 0 || Math.random() < 0.25 + life * 0.75);
-    if (keep) kalimba(ch.tones[deg] + (life > 0.85 && bar >= 4 ? 12 : 0), nextAt, 0.12 + 0.06 * life);
-    // animali: uccellini dal tramonto in poi, grilli di notte
-    if (life > 0.5 && Math.random() < (life - 0.5) * 0.18) bird(nextAt + Math.random() * EIGHTH);
-    if (life > 0.8 && inBar % 2 === 0) cricket(nextAt, (life - 0.8) * 5);
-    nextAt += EIGHTH;
+  scheduleUntil(ctx.currentTime + 0.3);
+}
+function scheduleUntil(end: number) {
+  while (nextAt < end) {
+    const barN = Math.floor(step / 16), inBar = step % 16;
+    const b = SONG[barN < SONG.length ? barN : LOOP_AT + ((barN - LOOP_AT) % (SONG.length - LOOP_AT))];
+    playStep(b.sec, b.bar, inBar, nextAt + (inBar % 2 ? STEP * SWING : 0));
+    nextAt += STEP;
     step++;
   }
 }
-/** Strati che arrivano con la combo: charleston, cassa, arpeggio, rullante in frenesia. */
-function drums(inBar: number, t: number, ch: (typeof CHORDS)[number]) {
+const notesAt = (bar: N[], s: number) => bar.filter((n) => n[0] === s);
+/** Solo per renderOffline: suona una parte sola (misura dell'equilibrio fra le parti). */
+let solo: 'bass' | 'stab' | 'lead' | 'bells' | 'drums' | null = null;
+const on = (p: NonNullable<typeof solo>) => !solo || solo === p;
+function playStep(sec: Sec['id'], bar: number, s: number, t: number) {
+  chord = SEC[sec].chords[bar];
+  const ch = CHORDS[chord];
+  const brk = sec === 'BR', lastBrk = brk && bar === 3;
+  // --- basso ---
+  if (!on('bass')) {
+  } else if (brk) {
+    if (s === 0 && !lastBrk) bassNote(ch.bass, t, STEP * 15, 0.08, 420);
+    if (lastBrk && s % 2 === 0) bassNote(ch.bass + (s >= 8 ? 12 : 0), t, STEP * 1.6, 0.04 + s * 0.004, 500 + s * 80);
+  } else for (const [, iv, len] of notesAt(sec === 'B' ? BASS_DRIVE : BASS_FUNK, s)) bassNote(ch.bass + iv, t, STEP * (len + 0.4), 0.09, sec === 'I' ? 700 : 1100);
+  // --- accordi a stacchetto ---
+  if (!on('stab')) {
+  } else if (!brk) {
+    const stabs = sec === 'B' ? [0, 6, 10, 13] : sec === 'A2' ? [2, 6, 10, 13, 14] : [2, 6, 10, 14];
+    if (stabs.includes(s)) stab(ch.stab, t, sec === 'B' && s === 0 ? STEP * 3 : STEP * 0.9, (0.13 + 0.05 * life) * (s === 13 ? 0.7 : 1));
+  } else if (s === 0) pad(ch.pad, t, STEP * 16);
+  // --- tema ---
+  const mel = sec === 'A' || sec === 'A2' ? MEL_A[bar] : sec === 'B' ? MEL_B[bar] : null;
+  if (mel && on('lead'))
+    for (const [, m, len] of notesAt(mel, s)) {
+      lead(m, t, STEP * len * 0.92, 0.2);
+      if (sec === 'A2') lead(thirdBelow(m), t, STEP * len * 0.92, 0.1, 'triangle');
+    }
+  // campanelli: contromelodia sugli accordi (A2 e pausa), più presenti quando il mondo rinasce
+  if (on('bells') && ((sec === 'A2' && s % 4 === 2) || (brk && s % 2 === 0))) {
+    const k = brk ? s / 2 : (s - 2) / 4 + bar * 2;
+    kalimba(ch.tones[k % ch.tones.length] + 12, t, (brk ? 0.22 : 0.17) * (0.6 + 0.6 * life));
+  }
+  // --- ritmo di base ---
+  if (!on('drums')) {
+  } else if (!brk) {
+    if (s === 0 || s === 10 || (sec === 'B' && s === 8)) kick(t, 0.4);
+    if (s === 4 || s === 12) clap(t, sec === 'I' ? 0.05 : 0.08);
+    if (s % 2 === 1) noise(t, 0.025, 0.012 + 0.008 * life, 7000, 'highpass', 0.8, musicBus); // shaker
+  } else if (lastBrk) {
+    // rullata che cresce + salita di rumore: si riparte
+    if (s >= 8) snare(t, 0.04 + (s - 8) * 0.012);
+    if (s === 0) riser(t, STEP * 16);
+  } else if (s === 0 || s === 8) kick(t, 0.28);
+  if (on('drums')) drums(s, t, ch, brk);
+  if (on('drums') && s === 0 && bar === 0 && (sec === 'A' || sec === 'B') && drive > 0.5) crash(t, 0.05 + 0.04 * drive);
+  // animali: uccellini quando il mondo è rinato, grilli quando è tutto verde (come prima)
+  if (s % 2 === 0 && !solo) {
+    if (life > 0.5 && Math.random() < (life - 0.5) * 0.18) bird(t + Math.random() * STEP * 2);
+    if (life > 0.8 && s % 4 === 0) cricket(t, (life - 0.8) * 5);
+  }
+}
+/** Strati che arrivano con la combo: charleston, cassa dritta, arpeggio, rullante e aperto in frenesia. */
+function drums(s: number, t: number, ch: Chord, brk: boolean) {
   const d = drive;
   if (d < 0.12) return;
-  const half = EIGHTH / 2;
-  noise(t, 0.03, 0.035 * d * (inBar % 2 ? 1 : 0.6), 8000, 'highpass', 0.7, musicBus);
-  if (d > 0.4) noise(t + half, 0.02, 0.025 * d, 9000, 'highpass', 0.7, musicBus);
-  if (d > 0.3 && inBar % 2 === 0) {
-    blip(130, 42, t, 0.2, 0.32 * Math.min(1, d * 1.3), 'sine', musicBus);
+  const q = brk ? 0.5 : 1;
+  if (s % 2 === 0 || d > 0.4) hat(t, (s % 4 === 2 ? 0.032 : 0.02) * d * q, false);
+  if (d > 0.3 && s % 4 === 0 && !brk) kick(t, 0.38 * Math.min(1, d * 1.3));
+  if (d > 0.6 && !brk) {
+    const m = ch.tones[[0, 2, 1, 3, 2, 4, 3, 5][s % 8]] + 12;
+    pluck(m, t, 0.09 * d);
   }
-  if (d > 0.6) {
-    for (let k = 0; k < 2; k++) kalimba(ch.tones[(inBar * 2 + k) % ch.tones.length] + 12, t + k * half, 0.05 * d);
-    blip(hz(ch.bass + 12), hz(ch.bass + 12), t, EIGHTH * 0.8, 0.1 * d, 'triangle', musicBus);
-  }
-  if (d > 0.88 && (inBar === 2 || inBar === 6)) {
-    noise(t, 0.14, 0.12, 1900, 'bandpass', 0.8, musicBus);
-    blip(240, 160, t, 0.08, 0.08, 'triangle', musicBus);
+  if (d > 0.88 && !brk) {
+    if (s === 4 || s === 12) snare(t, 0.11);
+    if (s % 4 === 2) hat(t, 0.03, true);
   }
 }
 /** Intensità della musica 0..1 (combo, frenesia). Sale subito, scende piano. */
 export function setDrive(x: number, dt: number) {
   drive += (x - drive) * Math.min(1, dt * (x > drive ? 6 : 0.35));
-  if (ctx) padFilter.frequency.setTargetAtTime(650 + 2600 * Math.max(life, drive * 0.8), ctx.currentTime, 0.3);
+  if (ctx) toneFilter.frequency.setTargetAtTime(toneHz(), ctx.currentTime, 0.3);
+}
+/** Taglio del filtro sugli strumenti: scuro nella discarica, aperto dove il mondo è rinato o in frenesia. */
+const toneHz = () => 1100 + 5200 * Math.max(life, drive * 0.8) ** 1.2;
+
+// ---------- strumenti della musica ----------
+let pulseWave: PeriodicWave | null = null;
+/** Onda quadra al 25% (il suono "da cartuccia"). */
+function pulse25() {
+  if (pulseWave || !ctx) return pulseWave!;
+  const n = 24, re = new Float32Array(n), im = new Float32Array(n);
+  for (let k = 1; k < n; k++) im[k] = ((2 / (k * Math.PI)) * Math.sin(k * Math.PI * 0.25)) * (1 / Math.sqrt(k) ** 0.3);
+  pulseWave = ctx.createPeriodicWave(re, im);
+  return pulseWave;
+}
+/** Voce del tema: quadra 25% con vibrato leggero, un po' di eco. */
+function lead(m: number, t: number, dur: number, vol: number, type: 'pulse' | 'triangle' = 'pulse') {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  if (type === 'pulse') o.setPeriodicWave(pulse25());
+  else o.type = 'triangle';
+  o.frequency.value = hz(m);
+  if (dur > STEP * 2.5) {
+    // vibrato solo sulle note lunghe, dopo un attimo
+    const lfo = ctx.createOscillator(), lg = ctx.createGain();
+    lfo.frequency.value = 5.5;
+    lg.gain.setValueAtTime(0, t);
+    lg.gain.linearRampToValueAtTime(hz(m) * 0.006, t + dur);
+    lfo.connect(lg).connect(o.frequency);
+    lfo.start(t);
+    lfo.stop(t + dur + 0.15);
+  }
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.006);
+  g.gain.setTargetAtTime(vol * 0.62, t + 0.01, 0.07);
+  g.gain.setTargetAtTime(0.0001, t + dur, 0.035);
+  o.connect(g);
+  g.connect(toneFilter);
+  g.connect(echoIn);
+  o.start(t);
+  o.stop(t + dur + 0.25);
+}
+/** Basso: dente di sega + sub sinusoidale, filtro che si chiude (il "plok" del funk). */
+function bassNote(m: number, t: number, dur: number, vol: number, open: number) {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), sub = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  o.type = 'sawtooth';
+  sub.type = 'sine';
+  o.frequency.value = sub.frequency.value = hz(m);
+  f.type = 'lowpass';
+  f.Q.value = 5;
+  f.frequency.setValueAtTime(open, t);
+  f.frequency.setTargetAtTime(180, t + 0.01, 0.07);
+  const sg = ctx.createGain();
+  sg.gain.value = 0.8;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.008);
+  g.gain.setTargetAtTime(vol * 0.7, t + 0.02, 0.12);
+  g.gain.setTargetAtTime(0.0001, t + dur, 0.03);
+  o.connect(f).connect(g);
+  sub.connect(sg).connect(g);
+  g.connect(musicBus);
+  o.start(t);
+  sub.start(t);
+  o.stop(t + dur + 0.2);
+  sub.stop(t + dur + 0.2);
+}
+/** Accordo a stacchetto: tre quadre corte filtrate (tipo clavinet). */
+function stab(ms: number[], t: number, dur: number, vol: number) {
+  if (!ctx) return;
+  const f = ctx.createBiquadFilter(), g = ctx.createGain();
+  f.type = 'bandpass';
+  f.frequency.value = 1500;
+  f.Q.value = 0.7;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.004);
+  g.gain.setTargetAtTime(0.0001, t + Math.min(dur, 0.06), dur > 0.2 ? 0.12 : 0.04);
+  f.connect(g).connect(toneFilter);
+  for (const m of ms) {
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = hz(m);
+    o.detune.value = (m % 3) * 4 - 4;
+    o.connect(f);
+    o.start(t);
+    o.stop(t + dur + 0.4);
+  }
+}
+/** Arpeggio di frenesia: triangolo pizzicato. */
+function pluck(m: number, t: number, vol: number) {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'triangle';
+  o.frequency.value = hz(m);
+  env(g, t, 0.003, vol, 0.14);
+  o.connect(g).connect(toneFilter);
+  o.start(t);
+  o.stop(t + 0.2);
+}
+function kick(t: number, vol: number) {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(150, t);
+  o.frequency.exponentialRampToValueAtTime(48, t + 0.09);
+  env(g, t, 0.002, vol, 0.22);
+  o.connect(g).connect(musicBus);
+  o.start(t);
+  o.stop(t + 0.3);
+  noise(t, 0.012, vol * 0.08, 3000, 'bandpass', 1, musicBus); // il "tic" del battente
+}
+function snare(t: number, vol: number) {
+  noise(t, 0.13, vol, 2000, 'bandpass', 0.7, musicBus);
+  blip(230, 170, t, 0.07, vol * 0.7, 'triangle', musicBus);
+}
+function clap(t: number, vol: number) {
+  for (let i = 0; i < 3; i++) noise(t + i * 0.011, i === 2 ? 0.09 : 0.012, vol * (i === 2 ? 1 : 0.7), 1300, 'bandpass', 1.4, musicBus);
+}
+function hat(t: number, vol: number, open: boolean) {
+  noise(t, open ? 0.16 : 0.03, vol, open ? 8500 : 9500, 'highpass', 0.7, musicBus);
+}
+function crash(t: number, vol: number) {
+  noise(t, 1.2, vol, 6000, 'highpass', 0.5, musicBus, 0.004);
+}
+/** Salita di rumore (fine della pausa). */
+function riser(t: number, dur: number) {
+  if (!ctx) return;
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuf;
+  s.loop = true;
+  f.type = 'bandpass';
+  f.Q.value = 2;
+  f.frequency.setValueAtTime(400, t);
+  f.frequency.exponentialRampToValueAtTime(6000, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.05, t + dur * 0.95);
+  g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(musicBus);
+  s.start(t);
+  s.stop(t + dur + 0.05);
 }
 function bird(t: number) {
   const base = 2600 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 3);
@@ -471,3 +723,58 @@ export const sfx = {
     blip(900, 700, t0(), 0.04, 0.05, 'triangle');
   },
 };
+
+// ---------- controllo dei livelli (solo strumenti di test: tools/audio-check.ts) ----------
+/**
+ * Rende `seconds` di musica (dalla battuta `bar`) con drive e life fissi in un OfflineAudioContext, più, se
+ * `hits`, un rifiuto che entra ogni `hits` secondi (sfx.hit plastica, combo in salita): misura picco e RMS.
+ * Da usare in una pagina senza audio vero (sostituisce il contesto del modulo).
+ */
+export async function renderOffline(seconds: number, o: { drive?: number; life?: number; bar?: number; music?: boolean; hits?: number; solo?: typeof solo } = {}) {
+  solo = o.solo ?? null;
+  const sr = 44100;
+  const off = new OfflineAudioContext(2, Math.ceil(sr * seconds), sr);
+  ctx = off as unknown as AudioContext;
+  pulseWave = null;
+  muted = false;
+  buildGraph();
+  drive = o.drive ?? 0;
+  life = o.life ?? 0;
+  setLife(life);
+  toneFilter.frequency.value = toneHz();
+  wind!.g.gain.value = 0;
+  hum!.gain.value = 0;
+  if (o.music !== false) {
+    step = (o.bar ?? 0) * 16;
+    nextAt = 0.02;
+    scheduleUntil(seconds);
+  }
+  if (o.hits) {
+    let c = 0;
+    for (let t = 0.05; t < seconds; t += o.hits) {
+      tOff = t;
+      // l'accordo del momento, come in gioco
+      const barN = Math.floor(t / (STEP * 16)) + (o.bar ?? 0);
+      const b = SONG[barN < SONG.length ? barN : LOOP_AT + ((barN - LOOP_AT) % (SONG.length - LOOP_AT))];
+      chord = SEC[b.sec].chords[b.bar];
+      popAt = -1;
+      chimeAt = -1;
+      sfx.hit('plastic', 2, (c++ % 40) + 3);
+    }
+    tOff = 0;
+  }
+  const buf = await off.startRendering();
+  ctx = null;
+  let peak = 0, sum = 0, n = 0;
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) {
+      const v = Math.abs(d[i]);
+      if (v > peak) peak = v;
+      sum += d[i] * d[i];
+      n++;
+    }
+  }
+  const rms = Math.sqrt(sum / n), db = (x: number) => +(20 * Math.log10(Math.max(1e-9, x))).toFixed(1);
+  return { peak: +peak.toFixed(3), peakDb: db(peak), rms: +rms.toFixed(4), rmsDb: db(rms), clipped: peak >= 1, buf };
+}

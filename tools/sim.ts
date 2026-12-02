@@ -66,4 +66,4 @@ for (let t = 0; t < HOURS * 3600; t++) {
     break;
   }
 }
-console.log('robot:', BOTS.map((b) => `${b.id}×${G.botCount(s, b.id)}`).join(' '));
+console.log('robot:', BOTS.map((b) => `${b.id}×${G.botCount(s, b.id)} (liv. ${G.botLevel(G.botCount(s, b.id))})`).join(' '));
