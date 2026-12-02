@@ -12,6 +12,16 @@ export type TrashKind = {
   w: [number, number, number, number, number, number]; // peso di comparsa per zona 0..5
 };
 
+/** Materiale di un rifiuto: decide il suono quando si stacca e quando entra nel bocchettone. */
+export type Mat = 'metal' | 'plastic' | 'crinkle' | 'glass' | 'paper' | 'soft' | 'rubber' | 'tech';
+export const MAT: Record<string, Mat> = {
+  lattina: 'metal', lattina2: 'metal', bottiglia: 'plastic', bottiglia2: 'plastic', patatine: 'crinkle', bicchiere: 'plastic',
+  pizza: 'paper', prongles: 'paper', nutolla: 'glass', pacco: 'paper', sacco: 'soft', scarpa: 'soft',
+  gomma: 'rubber', cassa: 'glass', sedia: 'plastic', microonde: 'tech', cono: 'plastic', monopattino: 'metal',
+  frigo: 'tech', lavatrice: 'tech', tv: 'tech', divano: 'soft', distributore: 'tech',
+  cassonetto: 'metal', auto: 'metal', furgone: 'metal', container: 'metal', insegna: 'tech',
+};
+
 // Marchi finti (parodie): il nome sull'etichetta del modello. Mai loghi veri.
 export const TRASH: TrashKind[] = [
   // tier 1: minuzie

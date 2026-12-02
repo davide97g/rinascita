@@ -10,6 +10,8 @@ let noiseBuf: AudioBuffer;
 let wind: { g: GainNode; f: BiquadFilterNode } | null = null;
 let hum: GainNode | null = null;
 let muted = false;
+let drive = 0; // 0 calma … 1 frenesia: aggiunge strati alla musica
+let chord = 0; // accordo che sta suonando: la nota della combo ci sta dentro
 let life = 0; // 0 discarica … 1 rinata
 const VOL = 0.6;
 const KEY = 'rinascita-muted';
@@ -209,6 +211,81 @@ function rustle(t: number, dur: number, vol: number, freq = 2400) {
   s.stop(t + dur + 0.05);
 }
 
+/** Rumore filtrato generico (terra, colpi, piatti). */
+function noise(t: number, dur: number, vol: number, freq: number, type: BiquadFilterType = 'bandpass', q = 1, bus: AudioNode = sfxBus, a = 0.003) {
+  if (!ctx) return;
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuf;
+  f.type = type;
+  f.frequency.value = freq;
+  f.Q.value = q;
+  env(g, t, a, vol, dur);
+  s.connect(f).connect(g).connect(bus);
+  s.start(t, Math.random());
+  s.stop(t + a + dur + 0.05);
+}
+/** Parziali inarmoniche (metallo, vetro): un colpo che risuona. */
+function ring(f0: number, parts: number[], t: number, dec: number, vol: number) {
+  parts.forEach((m, i) => blip(f0 * m, f0 * m * 0.995, t, dec / (1 + i * 0.6), vol / (1 + i * 0.8), 'sine'));
+}
+/** Sale e scende: la gomma. */
+function boing(f0: number, t: number, vol: number) {
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f0 * 2.4, t + 0.07);
+  o.frequency.exponentialRampToValueAtTime(f0 * 0.8, t + 0.22);
+  env(g, t, 0.005, vol, 0.24);
+  o.connect(g).connect(sfxBus);
+  o.start(t);
+  o.stop(t + 0.3);
+}
+const PITCH = [1, 1, 0.8, 0.62, 0.45, 0.32, 0.24];
+/** Il suono di un materiale che sbatte nel bocchettone. */
+function hitMat(mat: string, tier: number, t: number, v = 1) {
+  const p = PITCH[tier] * (0.9 + Math.random() * 0.2), big = tier >= 4;
+  switch (mat) {
+    case 'metal':
+      ring(1500 * p, [1, 2.76, 5.4, 8.9], t, 0.12 + tier * 0.09, 0.07 * v);
+      noise(t, 0.02, 0.05 * v, 6500, 'highpass', 0.7);
+      if (big) {
+        ring(95 * p * 2, [1, 1.52, 2.7], t, 0.9, 0.2 * v);
+        noise(t, 0.5, 0.12 * v, 900 * p, 'bandpass', 3);
+      }
+      break;
+    case 'glass':
+      ring(2300 * p, [1, 2.32, 4.25], t, 0.28, 0.06 * v);
+      if (tier >= 3) for (let i = 1; i < 4; i++) ring(2600 * p * (0.9 + Math.random() * 0.3), [1, 2.4], t + i * 0.035, 0.15, 0.035 * v);
+      break;
+    case 'crinkle':
+      for (let i = 0; i < 5; i++) noise(t + i * (0.012 + Math.random() * 0.014), 0.012, 0.05 * v, 4500 + Math.random() * 2500, 'bandpass', 2.5);
+      blip(700 * p, 380 * p, t, 0.04, 0.04 * v, 'triangle');
+      break;
+    case 'paper':
+      noise(t, 0.09, 0.09 * v, 1100 * p, 'lowpass', 0.8);
+      blip(170 * p, 80 * p, t, 0.1, 0.12 * v);
+      break;
+    case 'soft':
+      noise(t, 0.13 + tier * 0.04, 0.12 * v, 380 * p + 100, 'lowpass', 0.6);
+      blip(130 * p + 30, 45, t, 0.16 + tier * 0.03, 0.2 * v);
+      break;
+    case 'rubber':
+      boing(170 * p + 40, t, 0.16 * v);
+      break;
+    case 'tech':
+      ring(700 * p, [1, 2.1, 3.9], t, 0.2 + tier * 0.05, 0.06 * v);
+      blip(1300 * p, 240 * p, t + 0.02, 0.08, 0.025 * v, 'sawtooth');
+      noise(t, 0.3, 0.1 * v, 600 * p, 'lowpass', 1);
+      if (big) blip(120, 42, t, 0.45, 0.22 * v);
+      break;
+    default: // plastica: pok cavo
+      blip(820 * p, 330 * p, t, 0.055, 0.1 * v, 'triangle');
+      noise(t, 0.06, 0.05 * v, 1400 * p, 'bandpass', 6);
+      if (tier >= 3) blip(200 * p, 90 * p, t, 0.18, 0.12 * v);
+  }
+}
+
 // ---------- musica ----------
 // Accordi (2 battute ciascuno): Re maj7, Si-7, Sol maj7, La6. Kalimba sulla pentatonica di Re.
 const CHORDS = [
@@ -237,7 +314,9 @@ function schedule() {
   if (!ctx || ctx.state !== 'running') return;
   while (nextAt < ctx.currentTime + 0.3) {
     const bar = Math.floor(step / 8) % 8, inBar = step % 8;
-    const ch = CHORDS[Math.floor(bar / 2)];
+    chord = Math.floor(bar / 2);
+    const ch = CHORDS[chord];
+    drums(inBar, nextAt, ch);
     if (inBar === 0 && bar % 2 === 0) pad(ch.pad, nextAt, EIGHTH * 16);
     if (inBar === 0 || (inBar === 4 && life > 0.4)) bass(ch.bass + (inBar === 4 ? 7 : 0), nextAt);
     const deg = MOTIFS[PHRASE[bar]][inBar];
@@ -251,6 +330,30 @@ function schedule() {
     step++;
   }
 }
+/** Strati che arrivano con la combo: charleston, cassa, arpeggio, rullante in frenesia. */
+function drums(inBar: number, t: number, ch: (typeof CHORDS)[number]) {
+  const d = drive;
+  if (d < 0.12) return;
+  const half = EIGHTH / 2;
+  noise(t, 0.03, 0.035 * d * (inBar % 2 ? 1 : 0.6), 8000, 'highpass', 0.7, musicBus);
+  if (d > 0.4) noise(t + half, 0.02, 0.025 * d, 9000, 'highpass', 0.7, musicBus);
+  if (d > 0.3 && inBar % 2 === 0) {
+    blip(130, 42, t, 0.2, 0.32 * Math.min(1, d * 1.3), 'sine', musicBus);
+  }
+  if (d > 0.6) {
+    for (let k = 0; k < 2; k++) kalimba(ch.tones[(inBar * 2 + k) % ch.tones.length] + 12, t + k * half, 0.05 * d);
+    blip(hz(ch.bass + 12), hz(ch.bass + 12), t, EIGHTH * 0.8, 0.1 * d, 'triangle', musicBus);
+  }
+  if (d > 0.88 && (inBar === 2 || inBar === 6)) {
+    noise(t, 0.14, 0.12, 1900, 'bandpass', 0.8, musicBus);
+    blip(240, 160, t, 0.08, 0.08, 'triangle', musicBus);
+  }
+}
+/** Intensità della musica 0..1 (combo, frenesia). Sale subito, scende piano. */
+export function setDrive(x: number, dt: number) {
+  drive += (x - drive) * Math.min(1, dt * (x > drive ? 6 : 0.35));
+  if (ctx) padFilter.frequency.setTargetAtTime(650 + 2600 * Math.max(life, drive * 0.8), ctx.currentTime, 0.3);
+}
 function bird(t: number) {
   const base = 2600 + Math.random() * 1400, n = 2 + Math.floor(Math.random() * 3);
   for (let i = 0; i < n; i++) blip(base, base * (1.2 + Math.random() * 0.4), t + i * 0.09, 0.07, 0.035, 'sine', ambBus);
@@ -260,8 +363,52 @@ function cricket(t: number, amt: number) {
 }
 
 // ---------- effetti ----------
-let popAt = 0, popN = 0;
+let popAt = 0, popN = 0, ripAt = 0, chimeAt = 0;
 export const sfx = {
+  /** Un rifiuto del giocatore entra nel bocchettone: suono del suo materiale + nota della combo sull'accordo. */
+  hit(mat: string, tier: number, combo: number) {
+    if (!ctx) return;
+    const t = t0();
+    if (t - popAt < 0.022 && tier < 3) return;
+    popAt = t;
+    hitMat(mat, tier, t);
+    if (combo >= 3 && t - chimeAt > 0.06) {
+      chimeAt = t;
+      const tones = CHORDS[chord].tones, i = Math.min(combo - 3, 17);
+      const m = tones[i % tones.length] + 12 * Math.floor(i / tones.length) + 12;
+      kalimba(m, t + 0.01, 0.05 + Math.min(0.05, combo / 2000), sfxBus);
+    }
+  },
+  /** Un rifiuto si stacca da terra: zolle, scricchiolio, per i grossi uno strappo. */
+  rip(mat: string, tier: number) {
+    if (!ctx) return;
+    const t = t0();
+    if (t - ripAt < 0.03) return;
+    ripAt = t;
+    const p = PITCH[tier];
+    noise(t, 0.06 + tier * 0.03, 0.04 + tier * 0.02, 500 + 300 * p, 'lowpass', 0.8);
+    if (tier >= 3) {
+      if (!ctx) return;
+      // scricchiolio: dente di sega basso che tremola
+      const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(60 * p + 30, t);
+      o.frequency.linearRampToValueAtTime(110 * p + 40, t + 0.15);
+      f.type = 'bandpass';
+      f.frequency.value = mat === 'metal' || mat === 'tech' ? 1600 : 700;
+      f.Q.value = 4;
+      env(g, t, 0.01, 0.06 + tier * 0.015, 0.2);
+      o.connect(f).connect(g).connect(sfxBus);
+      o.start(t);
+      o.stop(t + 0.3);
+      blip(90 * p + 30, 35, t + 0.05, 0.25, 0.1 + tier * 0.03);
+    }
+  },
+  /** Lo sforzo mentre un pezzo grosso resiste: ronzio che sale (0..1 = quanto manca allo stacco). */
+  strain(tier: number, k: number) {
+    if (!ctx || tier < 3 || Math.random() > 0.25) return;
+    noise(t0(), 0.05, 0.015 * tier * (0.4 + k), 300 + k * 900, 'bandpass', 5);
+  },
   /** Un rifiuto entra nel bocchettone: più è grosso, più il suono è basso e pieno. */
   pop(tier: number) {
     if (!ctx) return;

@@ -5,11 +5,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { BOTS, PERKS, STATIONS, STATION_R, TOOLS, TRACKS, TRASH, ZONES, type Bot } from './data';
+import { BOTS, MAT, PERKS, STATIONS, STATION_R, TOOLS, TRACKS, TRASH, ZONES, type Bot } from './data';
 import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, zoneAt, zoneDist, type Item } from './field';
 import * as G from './game';
 import { fmtKg, fmtTime } from './format';
-import { initAudio, isMuted, setLife, setSuck, sfx, toggleMute } from './audio';
+import { initAudio, isMuted, setDrive, setLife, setSuck, sfx, toggleMute } from './audio';
 import { createTerrain, groundY } from './terrain';
 import { createTrashView, itemMatrix } from './trashView';
 import { createNature } from './nature';
@@ -286,7 +286,17 @@ $('shopBtn').addEventListener('click', () => toggleShop());
 const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
 
 // ---------- volo dei rifiuti verso il bocchettone ----------
-type Flyer = { mesh: THREE.Mesh; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number };
+type Flyer = { mesh: THREE.Mesh; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number; free: boolean; dustT: number };
+
+// ---------- vibrazione (solo telefono) ----------
+let buzzAt = 0;
+function buzz(p: number | number[], gap = 0.06) {
+  if (!hasPad || isMuted() || !navigator.vibrate || now - buzzAt < gap) return;
+  buzzAt = now;
+  try {
+    navigator.vibrate(p);
+  } catch {}
+}
 const flyers: Flyer[] = [];
 const flyerPool = new Map<number, THREE.Mesh[]>();
 function getMesh(kind: number) {
@@ -303,7 +313,7 @@ function freeMesh(kind: number, m: THREE.Mesh) {
   pool.push(m);
 }
 const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
-function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number) {
+function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number, toolTier = 6) {
   const t = TRASH[it.kind];
   if (!field.remove(it.id, it)) return;
   view.hide(it.id);
@@ -311,8 +321,12 @@ function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: num
   const m = getMesh(it.kind);
   itemMatrix(it, _m4).decompose(m.position, m.quaternion, m.scale);
   const d = m.position.distanceTo(to());
+  // ogni pezzo fa un po' di resistenza prima di staccarsi: poca se l'attrezzo è molto più forte
+  const easy = toolTier - t.tier >= 2 ? 0.35 : 1;
+  const minPull = (t.tier <= 1 ? 0.07 : 0.06 + 0.05 * t.tier) * easy;
   flyers.push({
-    mesh: m, kind: it.kind, kg: t.kg, t: 0, pull: Math.min(4, t.kg / Math.max(0.01, pullKgS)) * (t.tier <= 1 ? 0 : 1), dur: 0.28 + 0.4 * Math.min(1, d / Math.max(2, radius)) + t.tier * 0.06,
+    free: false, dustT: 0,
+    mesh: m, kind: it.kind, kg: t.kg, t: 0, pull: Math.max(minPull, Math.min(4, t.kg / Math.max(0.01, pullKgS)) * (t.tier <= 1 ? 0 : 1)), dur: 0.28 + 0.4 * Math.min(1, d / Math.max(2, radius)) + t.tier * 0.06,
     from: m.position.clone(), to, spin: new THREE.Vector3(hash(it.id, 90) - 0.5, hash(it.id, 91) - 0.5, hash(it.id, 92) - 0.5).multiplyScalar(14 / (1 + t.tier)),
     q0: m.quaternion.clone(), s0: m.scale.x, by, id: it.id,
   });
@@ -324,14 +338,56 @@ function updateFlyers(dt: number) {
     const f = flyers[i];
     f.t += dt;
     const target = f.to();
+    const tr = TRASH[f.kind];
     if (f.t < f.pull) {
-      // si stacca: trema e si solleva un poco
       const k = f.t / f.pull;
       f.mesh.position.copy(f.from);
-      f.mesh.position.y += k * k * 0.4 * (1 + TRASH[f.kind].size * 0.3);
-      f.mesh.position.x += Math.sin(f.t * 60) * 0.03 * (1 + k * 2);
-      f.mesh.position.z += Math.cos(f.t * 53) * 0.03 * (1 + k * 2);
+      _v2.subVectors(target, f.from).setY(0).normalize();
+      if (tr.tier <= 1) {
+        // i leggeri svolazzano: saltello e giravolta
+        f.mesh.position.y += Math.sin(k * Math.PI) * 0.18;
+        _q.setFromAxisAngle(_v2, Math.sin(k * Math.PI * 2) * 0.6);
+        f.mesh.quaternion.copy(_q).multiply(f.q0);
+        continue;
+      }
+      // resiste: si inclina verso il bocchettone, trema sempre più forte, si stira e si stacca da terra
+      const amp = 1 + k * 2.5, sz = 1 + tr.size * 0.3;
+      f.mesh.position.y += k * k * 0.35 * sz;
+      f.mesh.position.addScaledVector(_v2, k * k * 0.12 * sz);
+      f.mesh.position.x += Math.sin(f.t * 61) * 0.02 * amp;
+      f.mesh.position.z += Math.cos(f.t * 53) * 0.02 * amp;
+      _v.set(_v2.z, 0, -_v2.x); // asse orizzontale perpendicolare alla direzione del risucchio
+      _q.setFromAxisAngle(_v, -(k * k * 0.4 + Math.sin(f.t * 38) * 0.05 * amp));
+      f.mesh.quaternion.copy(_q).multiply(f.q0);
+      const st = 1 + k * 0.14 + Math.sin(f.t * 30) * 0.04 * k;
+      f.mesh.scale.set(f.s0 / Math.sqrt(st), f.s0 * st, f.s0 / Math.sqrt(st));
+      // terra che si smuove sotto
+      f.dustT -= dt;
+      if (f.dustT <= 0) {
+        f.dustT = 0.12 - k * 0.07;
+        _v.copy(f.from).setY(groundY(f.from.x, f.from.z) + 0.05);
+        dust(_v, 0.25 + tr.size * 0.5, 1);
+        if (tr.tier >= 3) clods(_v, 1 + (k > 0.6 ? 1 : 0), 0.6 + tr.size * 0.4);
+        if (f.by === 'me') sfx.strain(tr.tier, k);
+      }
       continue;
+    }
+    if (!f.free) {
+      // strappo: zolle, polvere, suono, vibrazione; i colossi fanno tremare la camera
+      f.free = true;
+      if (tr.tier >= 2) {
+        _v.copy(f.from).setY(groundY(f.from.x, f.from.z) + 0.05);
+        clods(_v, 2 + tr.tier * 2, 0.7 + tr.size * 0.5);
+        dust(_v, 0.4 + tr.size, 2 + tr.tier);
+        const near = f.by === 'me' || Math.hypot(f.from.x - P.x, f.from.z - P.z) < 25;
+        if (near) sfx.rip(MAT[tr.id], tr.tier);
+        if (f.by === 'me') {
+          if (tr.tier >= 3) buzz(8 + tr.tier * 6);
+          if (tr.tier >= 4) shake = Math.min(1, shake + 0.06 * tr.tier);
+        }
+      }
+      f.from.copy(f.mesh.position);
+      f.q0.copy(f.mesh.quaternion);
     }
     const k = Math.min(1, (f.t - f.pull) / f.dur);
     const e = easeIn(k) * 0.85 + k * 0.15;
@@ -339,7 +395,8 @@ function updateFlyers(dt: number) {
     _v.lerpVectors(f.from, target, e);
     _v.y += Math.sin(k * Math.PI) * (0.6 + f.from.distanceTo(target) * 0.12);
     f.mesh.position.copy(_v);
-    _q.setFromEuler(new THREE.Euler(f.spin.x * f.t, f.spin.y * f.t, f.spin.z * f.t));
+    const ft = f.t - f.pull;
+    _q.setFromEuler(new THREE.Euler(f.spin.x * ft, f.spin.y * ft, f.spin.z * ft));
     f.mesh.quaternion.copy(f.q0).multiply(_q);
     // stiramento verso la fine, poi sparisce dentro
     const sq = 1 - Math.pow(k, 4) * 0.92;
@@ -387,6 +444,57 @@ function updatePuffs(dt: number) {
   puffMesh.instanceMatrix.needsUpdate = true;
 }
 
+// ---------- fx: zolle di terra e ciuffi d'erba che saltano via ----------
+const CLODS = 260;
+const clodMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.06, 0), new THREE.MeshStandardMaterial({ roughness: 1 }), CLODS);
+clodMesh.frustumCulled = false;
+clodMesh.castShadow = false;
+scene.add(clodMesh);
+const clodCol = [new THREE.Color(0x6b4b2e), new THREE.Color(0x8a6a44), new THREE.Color(0x5d8f3a), new THREE.Color(0x4a3524)];
+const clodArr = Array.from({ length: CLODS }, () => ({ t: 9, life: 1, p: new THREE.Vector3(), v: new THREE.Vector3(), s: 1, r: new THREE.Vector3() }));
+for (let i = 0; i < CLODS; i++) {
+  clodMesh.setMatrixAt(i, _m4.makeScale(0, 0, 0));
+  clodMesh.setColorAt(i, clodCol[i % clodCol.length]);
+}
+let clodI = 0;
+function clods(p: THREE.Vector3, n: number, power: number) {
+  for (let i = 0; i < n; i++) {
+    const o = clodArr[clodI++ % CLODS];
+    o.t = 0;
+    o.life = 0.7 + Math.random() * 0.5;
+    o.p.copy(p);
+    const a = Math.random() * Math.PI * 2, h = 0.8 + Math.random() * 1.6;
+    o.v.set(Math.cos(a) * (0.6 + Math.random()) * power, h * 2.2 * power, Math.sin(a) * (0.6 + Math.random()) * power);
+    o.s = (0.6 + Math.random() * 1.2) * Math.min(2.5, 0.7 + power);
+    o.r.set(Math.random() * 9, Math.random() * 9, Math.random() * 9);
+  }
+}
+function updateClods(dt: number) {
+  for (let i = 0; i < CLODS; i++) {
+    const o = clodArr[i];
+    if (o.t > o.life) {
+      if (o.t < 99) {
+        clodMesh.setMatrixAt(i, _m4.makeScale(0, 0, 0));
+        o.t = 99;
+      }
+      continue;
+    }
+    o.t += dt;
+    o.v.y -= 14 * dt;
+    o.p.addScaledVector(o.v, dt);
+    const gy = groundY(o.p.x, o.p.z) + 0.03;
+    if (o.p.y < gy) {
+      o.p.y = gy;
+      o.v.set(o.v.x * 0.4, Math.abs(o.v.y) * 0.25, o.v.z * 0.4);
+    }
+    const k = o.t / o.life;
+    _sc.setScalar(o.s * (k > 0.75 ? (1 - k) * 4 : 1));
+    _q.setFromEuler(new THREE.Euler(o.r.x * o.t, o.r.y * o.t, o.r.z * o.t));
+    clodMesh.setMatrixAt(i, _m4.compose(o.p, _q, _sc));
+  }
+  clodMesh.instanceMatrix.needsUpdate = true;
+}
+
 // ---------- arrivo nel bocchettone: soldi, suoni, scritte ----------
 let gainAcc = 0, gainAt = 0;
 function arrive(f: Flyer) {
@@ -396,7 +504,8 @@ function arrive(f: Flyer) {
   const nz = f.to();
   dust(nz, 0.25 + t.tier * 0.12, 2);
   if (f.by === 'me') {
-    sfx.pop(t.tier);
+    sfx.hit(MAT[t.id], t.tier, combo + 1);
+    if (t.tier >= 2) buzz(t.tier >= 4 ? [25, 30, 40] : 4 + t.tier * 3, t.tier >= 4 ? 0 : 0.06);
     toolKick = Math.min(1, toolKick + 0.25 + t.tier * 0.1);
     gainAcc += f.kg;
     // combo: pezzi uno dopo l'altro senza pause
@@ -426,7 +535,7 @@ function arrive(f: Flyer) {
       sfx.bigOne();
       shake = Math.min(1, shake + 0.15 * (t.tier - 2));
     }
-  } else if (Math.hypot(nz.x - P.x, nz.z - P.z) < 30) sfx.pop(Math.min(6, t.tier + 1));
+  } else if (Math.hypot(nz.x - P.x, nz.z - P.z) < 30 && Math.random() < 0.5) sfx.hit(MAT[t.id], Math.min(6, t.tier + 1), 0);
 }
 let toolKick = 0, shake = 0, fov = 0;
 
@@ -485,6 +594,7 @@ function levelUp() {
   const fn = s.fun;
   const reward = Math.max(5, G.gear(s).bin * 0.5) * G.creditMult(s);
   s.kg += reward;
+  buzz([40, 60, 40, 60, 120], 0);
   banner(`LIVELLO ${fn.level}!`, `${F.title(fn.level)} · +${fmtKg(reward)} crediti`);
   fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 200, 1);
   sfx.reborn();
@@ -943,6 +1053,7 @@ function updatePlayer(dt: number) {
   if (full && s.bin >= g.bin * 0.98 && !fullWarned) {
     fullWarned = true;
     sfx.cantAfford();
+    buzz([60, 50, 60], 0);
     toast(G.hasPerk(s, 'corriere') ? 'Cestino pieno! Arriva il drone corriere…' : 'Cestino pieno! Portalo a scaricare: segui la freccia.');
   }
   if (s.bin < g.bin * 0.5) fullWarned = false;
@@ -968,7 +1079,7 @@ function updatePlayer(dt: number) {
       if (room <= 0) break;
       const kg = TRASH[it.kind].kg;
       if (kg > space && (s.bin + mineKg > 0 || kg > g.bin * 1.5)) continue; // non ci sta: prima si scarica
-      launch(it, 'me', to, g.pull, g.radius);
+      launch(it, 'me', to, g.pull, g.radius, g.tier);
       space -= kg;
       room--;
     }
@@ -1051,6 +1162,7 @@ function finishUnload() {
   unloading = false;
   if (unloadGot > 0) {
     sfx.upgrade();
+    buzz([30, 40, 30, 40, 90], 0);
     bigCard('Scaricato!', unloadGot, false);
     s.fun.unloads++;
     for (const m of s.fun.missions) if (m.kind === 'unload') m.got++;
@@ -1634,6 +1746,7 @@ function frame(t: number) {
   if (started) {
     s.play += dt;
     updateCombo(dt);
+    setDrive(frenzy > 0 ? 1 : Math.min(0.85, combo / 70), dt);
     updatePlayer(dt);
     updateRobots(dt);
     if (now - robotSyncAt > 1) {
@@ -1651,6 +1764,7 @@ function frame(t: number) {
   }
   updateFlyers(dt);
   updatePuffs(dt);
+  updateClods(dt);
   fx.update(dt);
   updateCamera(dt);
   view.update(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7);

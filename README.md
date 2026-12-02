@@ -9,6 +9,10 @@ Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespu
 - Cestino: quello che aspiri va nel cestino di Bidino (capienza per attrezzo + potenziamento "Cestino più grande").
   Pieno = non aspira più: si scarica nell'anello di un'isola ecologica (rifugio + ~55 sparse a metà di ogni anello, faro
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
+- Feeling della raccolta: ogni rifiuto ha un materiale (metallo, plastica, vetro, carta, morbido, gomma,
+  elettronica) col suo suono; i pezzi resistono (si inclinano, tremano, si stirano) e si strappano da terra con zolle
+  e polvere; la combo suona note che salgono sull'accordo della musica, e la musica aggiunge charleston, cassa,
+  arpeggio e rullante con la combo e in frenesia. Vibrazione sul telefono (Android) ai colpi grossi e allo scarico.
 - Gamification: livelli con titoli (xp = kg), combo con parole crescenti e bonus crediti fino a +60%, frenesia
   "SUPER ASPIRA!" a combo 80 (portata ×1,5, flusso ×2 per 9 s), 3 missioni a rotazione con premio, rifiuti d'oro
   (ogni 1-2 min, fascio dorato, 60 s per prenderli), 27 trofei, album dei 28 rifiuti con stelle, traguardi ogni 10%
