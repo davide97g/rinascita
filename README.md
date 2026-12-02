@@ -34,7 +34,12 @@ Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespu
 
 Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?offline` niente server, `?give=1e6`,
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
-`?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s.
+`?at=x,z`, `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
+triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
+
+Prestazioni: i rifiuti sono InstancedMesh per tipo × 3 livelli di dettaglio (meshoptimizer all'avvio), riempite
+solo coi chunk inquadrati; robot, attrezzi e Bidino fondono le parti ferme (`src/models/optimize.ts`, scopre le parti
+animate facendo girare l'animazione); la risoluzione cala da sola se i frame rallentano.
 
 ## Codice
 
@@ -42,7 +47,7 @@ Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?reset`, `?of
 - `src/field.ts` il mondo procedurale: celle da 4 m, 8 slot ciascuna + colossi su reticolo; bitset dei raccolti (RLE)
 - `src/game.ts` stato, acquisti, robot per zona, lavoro "astratto" e a gioco chiuso
 - `src/sync.ts` salvataggio sul server dei videogiochi (`/api/save/trash-me`, id segreto `vg-player`)
-- `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk, `src/nature.ts` la rinascita
+- `src/terrain.ts` terreno + texture dello sporco, `src/trashView.ts` rifiuti instanziati a chunk (culling + LOD), `src/nature.ts` la rinascita
 - `src/models/` modelli fatti in codice: `kit.ts` helper, `brands.ts` atlante delle etichette, `trash.ts`, `bidino.ts`, `tools.ts`, `robots.ts`
   (anteprime: `tools/preview-trash.html`, `tools/preview-gear.html`)
 - `src/fun.ts` livelli, combo, missioni, trofei, album (solo logica); `src/fx.ts` coriandoli, vortice, balle, oro, farfalle e uccelli

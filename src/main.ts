@@ -17,6 +17,7 @@ import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
 import { makeTool } from './models/tools';
 import { makeRobot } from './models/robots';
+import { optimizeModel } from './models/optimize';
 import { pull, push } from './sync';
 import { buildHome, buildFence, buildStation } from './props';
 import * as F from './fun';
@@ -76,12 +77,36 @@ const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.5, 0.92);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
+// qualità adattiva: se i frame rallentano cala la risoluzione (fino al 55%), quando torna fluido risale
+let quality = 1;
+const frameMs: number[] = [];
+let qualityAt = 0, calm = 0;
+function adaptQuality(ms: number, t: number) {
+  if (document.hidden || ms > 250) return;
+  frameMs.push(ms);
+  if (t - qualityAt < 2000) return;
+  qualityAt = t;
+  if (frameMs.length < 30) return (frameMs.length = 0), undefined;
+  const sorted = [...frameMs].sort((a, b) => a - b);
+  const base = sorted[Math.floor(sorted.length * 0.1)]; // intervallo dello schermo (60/120 Hz)
+  const slow = frameMs.filter((x) => x > base * 1.4 && x > 12).length / frameMs.length;
+  frameMs.length = 0;
+  if (slow > 0.08 && quality > 0.56) {
+    quality = Math.max(0.55, quality * 0.85);
+    calm = 0;
+    resize();
+  } else if (slow < 0.015 && quality < 1 && ++calm >= 3) {
+    quality = Math.min(1, quality * 1.08);
+    calm = 0;
+    resize();
+  }
+}
 function resize() {
   const pad = hasPad ? Math.min(190, Math.max(150, innerHeight * 0.22)) : 0;
   document.documentElement.style.setProperty('--pad', pad + 'px');
   const w = innerWidth, h = innerHeight - pad;
   // massimo ~2 MP di pixel veri (i Retina grandi altrimenti crollano)
-  const dpr = Math.min(devicePixelRatio || 1, Math.sqrt(2.1e6 / (w * h)), 2);
+  const dpr = Math.min(devicePixelRatio || 1, Math.sqrt(2.1e6 / (w * h)), 2) * quality;
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   composer.setPixelRatio(dpr);
@@ -152,7 +177,22 @@ function syncFence() {
 let s: G.State = G.fresh();
 
 // ---------- Bidino ----------
+/** Fa girare un'animazione in tutti gli stati (fermo, in moto, aspira, a vari tempi): serve a optimizeModel. */
+function exercise(anim: (t: number, dt: number, st: any) => void, extra: Record<string, unknown>[] = [{}]) {
+  return () => {
+    let t = 0;
+    for (const x of extra)
+      for (const speed of [0, 4])
+        for (const sucking of [false, true])
+          for (let i = 0; i < 6; i++) {
+            t += 0.37;
+            anim(t, 0.05, { speed, sucking, power: sucking ? 1 : 0, ...x });
+          }
+  };
+}
 const bidino = makeBidino();
+optimizeModel(bidino.group, exercise(bidino.anim, [{ riding: false }, { riding: true }]), [bidino.hand, bidino.body]);
+bidino.anim(0, 0.016, { speed: 0, sucking: false, riding: false });
 scene.add(bidino.group);
 let toolModel: ReturnType<typeof makeTool> | null = null;
 let toolId = '';
@@ -161,6 +201,7 @@ function equip() {
   toolId = s.tool;
   if (toolModel) toolModel.group.removeFromParent();
   toolModel = makeTool(s.tool);
+  optimizeModel(toolModel.group, exercise(toolModel.anim), [toolModel.nozzle, toolModel.seat]);
   if (toolModel.mount === 'ride') {
     scene.add(toolModel.group);
     bidino.group.removeFromParent();
@@ -286,7 +327,7 @@ $('shopBtn').addEventListener('click', () => toggleShop());
 const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
 
 // ---------- volo dei rifiuti verso il bocchettone ----------
-type Flyer = { mesh: THREE.Mesh; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number; free: boolean; dustT: number };
+type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo; id: number; free: boolean; dustT: number };
 
 // ---------- vibrazione (solo telefono) ----------
 let buzzAt = 0;
@@ -298,19 +339,39 @@ function buzz(p: number | number[], gap = 0.06) {
   } catch {}
 }
 const flyers: Flyer[] = [];
-const flyerPool = new Map<number, THREE.Mesh[]>();
+const flyerPool = new Map<number, THREE.Object3D[]>();
+// i rifiuti in volo sono istanze, una InstancedMesh per tipo (un draw call per tipo, non per pezzo)
+const flyInst = new Map<number, THREE.InstancedMesh>();
 function getMesh(kind: number) {
   const pool = flyerPool.get(kind) || [];
-  const m = pool.pop() || new THREE.Mesh(trashGeometry(TRASH[kind].id), trashMaterial);
-  m.castShadow = true;
-  scene.add(m);
-  return m;
+  return pool.pop() || new THREE.Object3D();
 }
-function freeMesh(kind: number, m: THREE.Mesh) {
-  scene.remove(m);
+function freeMesh(kind: number, m: THREE.Object3D) {
   let pool = flyerPool.get(kind);
   if (!pool) flyerPool.set(kind, (pool = []));
   pool.push(m);
+}
+function drawFlyers() {
+  for (const im of flyInst.values()) im.count = 0;
+  for (const f of flyers) {
+    let im = flyInst.get(f.kind);
+    if (!im) {
+      im = new THREE.InstancedMesh(trashGeometry(TRASH[f.kind].id), trashMaterial, 192);
+      im.castShadow = true;
+      im.frustumCulled = false;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.count = 0;
+      scene.add(im);
+      flyInst.set(f.kind, im);
+    }
+    if (im.count >= 192) continue;
+    f.mesh.updateMatrix();
+    im.setMatrixAt(im.count++, f.mesh.matrix);
+  }
+  for (const im of flyInst.values()) {
+    im.visible = im.count > 0;
+    if (im.count) im.instanceMatrix.needsUpdate = true;
+  }
 }
 const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
 function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number, toolTier = 6) {
@@ -881,6 +942,7 @@ function syncRobots(force = false) {
         continue;
       }
       const model = makeRobot(c.bot.id);
+      optimizeModel(model.group, exercise(model.anim), [model.nozzle]);
       scene.add(model.group);
       // nasce vicino a Bidino, dentro la zona
       const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 25;
@@ -1152,6 +1214,12 @@ function updateBin(dt: number, cap: number) {
     arrow.scale.setScalar(1 + G.gear(s).radius * 0.05);
   }
   for (const x of stations) {
+    // da lontano resta solo il faro: le piazzole sono 20 mesh l'una
+    const near = Math.abs(x.x - P.x) + Math.abs(x.z - P.z) < 260;
+    if (x.group.userData.near !== near) {
+      x.group.userData.near = near;
+      for (const c of x.group.children) if (c !== x.beam) c.visible = near;
+    }
     const k = s.bin / cap;
     (x.beam.material as THREE.MeshBasicMaterial).opacity = 0.08 + 0.3 * k * k;
     x.beam.visible = G.zoneOpen(field, x.zone);
@@ -1737,8 +1805,27 @@ function checkZones() {
 // ---------- ciclo ----------
 let funAt = 0;
 let started = false, last = performance.now(), hudAt = 0, saveAt = 0, pushAt = 0, workAt = 0, dirtyAt = 0, robotSyncAt = 0;
+// misure (?perf): ms medi per sezione, draw call, triangoli
+const perf: Record<string, number> = {};
+let perfN = 0, perfAt = 0, perfT = 0;
+const PERF = q.has('perf');
+const perfPx = new Uint8Array(4);
+let perfMax = 0, perfLong = 0;
+const mark = (k: string) => {
+  if (!PERF) return;
+  const t = performance.now();
+  perf[k] = (perf[k] || 0) + t - perfT;
+  perfT = t;
+};
 function frame(t: number) {
   requestAnimationFrame(frame);
+  perfT = performance.now();
+  if (started) adaptQuality(t - last, t);
+  if (PERF) {
+    const ft = t - last;
+    perfMax = Math.max(perfMax, ft);
+    if (ft > 25) perfLong++;
+  }
   let dt = Math.min(0.05, (t - last) / 1000);
   last = t;
   if (q.has('freeze')) dt = 0;
@@ -1747,8 +1834,11 @@ function frame(t: number) {
     s.play += dt;
     updateCombo(dt);
     setDrive(frenzy > 0 ? 1 : Math.min(0.85, combo / 70), dt);
+    mark('pre');
     updatePlayer(dt);
+    mark('player');
     updateRobots(dt);
+    mark('robots');
     if (now - robotSyncAt > 1) {
       robotSyncAt = now;
       syncRobots();
@@ -1758,24 +1848,30 @@ function frame(t: number) {
       G.work(s, field, now - workAt, 1, abstractItem, Math.max(0, zoneAt(P.x, P.z)));
       workAt = now;
     }
+    mark('work');
   } else {
     bidino.anim(now, dt, { speed: 0, sucking: false, riding: toolModel?.mount === 'ride' });
     toolModel?.anim(now, dt, { speed: 0, sucking: false, power: 0 });
   }
   updateFlyers(dt);
+  drawFlyers();
+  mark('flyers');
   updatePuffs(dt);
   updateClods(dt);
   fx.update(dt);
+  mark('fx');
   updateCamera(dt);
-  view.update(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7);
+  view.update(camera.position.x * 0.3 + P.x * 0.7, camera.position.z * 0.3 + P.z * 0.7, camera, dt);
   if (field.dirty.size && now - dirtyAt > 0.2) {
     dirtyAt = now;
     terrain.refreshCells(field.dirty);
     nature.cellsChanged(field.dirty);
     field.dirty.clear();
   }
+  mark('view');
   nature.update(P.x, P.z, now);
   terrain.uniforms.uTime.value = now;
+  mark('nature');
   if (started && now - hudAt > 0.15) {
     hudAt = now;
     hud();
@@ -1806,7 +1902,48 @@ function frame(t: number) {
     saveAt = now;
     void save(now - pushAt > 40 && (pushAt = now) > 0);
   }
+  mark('hud');
+  if (PERF) {
+    renderer.info.autoReset = false;
+    renderer.info.reset();
+  }
   composer.render();
+  mark('cpu');
+  if (PERF && q.get('perf') === 'gpu') {
+    // aspetta la GPU: così 'gpu' è il tempo vero del disegno
+    const gl = renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, perfPx);
+    mark('gpu');
+  }
+  if (PERF) {
+    perfN++;
+    if (t - perfAt > 1000) {
+      const out: Record<string, number> = { fps: Math.round((perfN * 1000) / (t - perfAt)) };
+      for (const k in perf) {
+        out[k] = +(perf[k] / perfN).toFixed(2);
+        perf[k] = 0;
+      }
+      out.calls = renderer.info.render.calls;
+      out.tris = Math.round(renderer.info.render.triangles / 1000);
+      out.inFlight = flyers.length;
+      out.maxMs = Math.round(perfMax);
+      out.quality = +quality.toFixed(2);
+      out.long = perfLong;
+      perfMax = 0;
+      perfLong = 0;
+      (window as any).perf = out;
+      let el = document.getElementById('perf');
+      if (!el) {
+        el = document.createElement('pre');
+        el.id = 'perf';
+        el.className = 'perf';
+        document.body.appendChild(el);
+      }
+      el.textContent = Object.entries(out).map(([k, v]) => `${k} ${v}`).join('\n');
+      perfN = 0;
+      perfAt = t;
+    }
+  }
 }
 
 // ---------- avvio ----------
@@ -1877,7 +2014,7 @@ async function boot() {
   syncFence();
   cam.target.set(P.x, groundY(P.x, P.z) + 1, P.z);
   updateCamera(0);
-  view.warm(P.x, P.z);
+  view.warm(P.x, P.z, camera);
   hud();
   renderToolCard();
   const play = $<HTMLButtonElement>('play');
@@ -1904,5 +2041,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, field, P, G, cam, save, flyers, robos: () => robos,
+  get s() { return s; }, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise,
 };
