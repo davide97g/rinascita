@@ -64,25 +64,26 @@ export const ZONES: Zone[] = [
 /** Una zona si apre quando la precedente è pulita almeno a ZONES[i].unlock. */
 
 /** Attrezzi che Bidino tiene in mano (o guida). Comprarne uno lo equipaggia. */
-export type Tool = { id: string; name: string; desc: string; cost: number; tier: Tier; radius: number; flow: number; pull: number; speed: number };
+export type Tool = { id: string; name: string; desc: string; cost: number; tier: Tier; radius: number; flow: number; pull: number; speed: number; bin: number };
 // radius = portata del risucchio (m), flow = rifiuti in volo insieme, pull = kg al secondo che riesce a staccare
-// (un frigo da 60 kg con pull 30 arriva in ~2 s), speed = velocità di Bidino (m/s).
+// (un frigo da 60 kg con pull 30 arriva in ~2 s), speed = velocità di Bidino (m/s), bin = capienza del cestino (kg).
 export const TOOLS: Tool[] = [
-  { id: 'mani', name: 'Pinza', desc: 'Le mani a pinza di Bidino. Una cosa alla volta.', cost: 0, tier: 1, radius: 1.6, flow: 2, pull: 0.3, speed: 5 },
-  { id: 'dysan', name: 'Dysan V-Mini', desc: 'Aspirabriciole a ciclone. Lattine e bottiglie spariscono.', cost: 6, tier: 2, radius: 2.6, flow: 4, pull: 1.5, speed: 5.5 },
-  { id: 'spiritello', name: 'Spiritello VK', desc: 'Il traino di casa, col sacco. Divora sacchi e scatole.', cost: 150, tier: 3, radius: 4, flow: 7, pull: 8, speed: 6 },
-  { id: 'kercher', name: 'Kercher NT Pro', desc: 'Bidone industriale a zaino: anche frigoriferi e divani.', cost: 4000, tier: 4, radius: 6, flow: 10, pull: 40, speed: 7 },
-  { id: 'spazzatrice', name: 'Spazzatrice Duletti', desc: 'Bidino guida la spazzatrice comunale. Si porta via le auto.', cost: 150000, tier: 5, radius: 10, flow: 16, pull: 160, speed: 11 },
-  { id: 'turbina', name: 'Turbina T-800', desc: 'Una turbina d’aereo al contrario. Anche i container.', cost: 600000, tier: 6, radius: 18, flow: 26, pull: 700, speed: 14 },
-  { id: 'buconero', name: 'Buco Nero Tascabile', desc: 'Non chiedere dove finisce la roba.', cost: 2.5e+06, tier: 6, radius: 34, flow: 45, pull: 3500, speed: 18 },
+  { id: 'mani', name: 'Pinza', desc: 'Le mani a pinza di Bidino. Una cosa alla volta.', cost: 0, tier: 1, radius: 1.6, flow: 2, pull: 0.3, speed: 5, bin: 3 },
+  { id: 'dysan', name: 'Dysan V-Mini', desc: 'Aspirabriciole a ciclone. Lattine e bottiglie spariscono.', cost: 6, tier: 2, radius: 2.6, flow: 4, pull: 1.5, speed: 5.5, bin: 12 },
+  { id: 'spiritello', name: 'Spiritello VK', desc: 'Il traino di casa, col sacco. Divora sacchi e scatole.', cost: 150, tier: 3, radius: 4, flow: 7, pull: 8, speed: 6, bin: 60 },
+  { id: 'kercher', name: 'Kercher NT Pro', desc: 'Bidone industriale a zaino: anche frigoriferi e divani.', cost: 4000, tier: 4, radius: 6, flow: 10, pull: 40, speed: 7, bin: 400 },
+  { id: 'spazzatrice', name: 'Spazzatrice Duletti', desc: 'Bidino guida la spazzatrice comunale. Si porta via le auto.', cost: 150000, tier: 5, radius: 10, flow: 16, pull: 160, speed: 11, bin: 4000 },
+  { id: 'turbina', name: 'Turbina T-800', desc: 'Una turbina d’aereo al contrario. Anche i container.', cost: 600000, tier: 6, radius: 18, flow: 26, pull: 700, speed: 14, bin: 30000 },
+  { id: 'buconero', name: 'Buco Nero Tascabile', desc: 'Non chiedere dove finisce la roba.', cost: 2.5e+06, tier: 6, radius: 34, flow: 45, pull: 3500, speed: 18, bin: 250000 },
 ];
 
 /** Potenziamenti a livelli dell'attrezzo in mano. Costo = base * growth^livello. */
-export type Track = { id: 'raggio' | 'flusso' | 'ruote'; name: string; desc: string; base: number; growth: number; per: number; max: number };
+export type Track = { id: 'raggio' | 'flusso' | 'ruote' | 'cestino'; name: string; desc: string; base: number; growth: number; per: number; max: number };
 export const TRACKS: Track[] = [
   { id: 'raggio', name: 'Bocchettone largo', desc: '+12% di portata del risucchio', base: 3, growth: 1.75, per: 0.12, max: 25 },
   { id: 'flusso', name: 'Motore truccato', desc: '+20% di rifiuti in volo e di forza', base: 5, growth: 1.8, per: 0.2, max: 25 },
   { id: 'ruote', name: 'Ruote grosse', desc: '+8% di velocità di Bidino', base: 8, growth: 1.9, per: 0.08, max: 15 },
+  { id: 'cestino', name: 'Cestino più grande', desc: '+40% di capienza: meno viaggi a scaricare', base: 2, growth: 1.7, per: 0.4, max: 20 },
 ];
 
 /** Robot automatici: lavorano da soli in una zona, anche a gioco chiuso (calcolato al ritorno). */
@@ -97,6 +98,22 @@ export const BOTS: Bot[] = [
   { id: 'droni', name: 'Sciame di droni', desc: 'Sei droni aspiranti, lavorano dall’alto.', base: 2e+06, rate: 400, tier: 5, speed: 9 },
   { id: 'dirigibile', name: 'Dirigibile aspirante', desc: 'Passa sopra la zona e la lascia lucida.', base: 1e+07, rate: 2000, tier: 6, speed: 7 },
 ];
+/** Isole ecologiche dove si scarica il cestino: il rifugio più una ogni ~220 m a metà di ogni anello. */
+export type Station = { x: number; z: number; zone: number };
+export const STATIONS: Station[] = (() => {
+  const out: Station[] = [{ x: 4.5, z: 3, zone: 0 }];
+  ZONES.forEach((z, i) => {
+    if (i === 0) return;
+    const r = (ZONES[i - 1].r + z.r) / 2, n = Math.max(3, Math.round((2 * Math.PI * r) / 220));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + i * 0.7;
+      out.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, zone: i });
+    }
+  });
+  return out;
+})();
+export const STATION_R = 5;
+
 export const BOT_GROWTH = 1.15;
 /** A gioco chiuso i robot lavorano a questa frazione; il potenziamento "Turni di notte" la porta a 1. */
 export const OFFLINE_RATE = 0.6;
@@ -108,6 +125,7 @@ export const PERKS: Perk[] = [
   { id: 'calamita', name: 'Calamita', desc: 'Lattine e roba di ferro volano da più lontano (+30% portata).', cost: 40, needZone: 1 },
   { id: 'notte', name: 'Turni di notte', desc: 'A gioco chiuso i robot lavorano al 100% invece del 60%.', cost: 2000, needZone: 2 },
   { id: 'riciclo', name: 'Centro di riciclo', desc: 'Ogni kg raccolto ne vale 1,5 nello shop.', cost: 8000, needZone: 2 },
+  { id: 'corriere', name: 'Drone corriere', desc: 'Quando il cestino è pieno arriva un drone e lo svuota al volo (ci mette 4 s).', cost: 30000, needZone: 3 },
   { id: 'officina', name: 'Officina robot', desc: 'Tutti i robot +50%.', cost: 100000, needZone: 3 },
   { id: 'riciclo2', name: 'Riciclo totale', desc: 'Ogni kg raccolto ne vale 2,5 nello shop.', cost: 800000, needZone: 4 },
   { id: 'officina2', name: 'Robot di seconda mano… nuovi', desc: 'Tutti i robot ×3.', cost: 4e+06, needZone: 5 },

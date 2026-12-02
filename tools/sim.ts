@@ -11,6 +11,7 @@ const f = new Field();
 const s = G.fresh();
 const log = (t: number, msg: string) => console.log(`${fmtTime(t).padStart(10)}  ${msg}`);
 let zoneDone = 0;
+let trip = 0;
 const avgKg = (z: number, tier: number) => {
   let kg = 0, n = 0;
   for (const t of TRASH) if (t.tier <= tier) {
@@ -27,8 +28,18 @@ for (let t = 0; t < HOURS * 3600; t++) {
   while (z > 0 && f.zoneLeft(z, g.tier) < 1) z--;
   const items = (g.flow / 0.9) * 0.55; // 45% del tempo a camminare
   const kg = Math.min(items * avgKg(z, g.tier), g.pull * 1.5 + items * 0.05);
-  const got = f.sweep(z, kg, g.tier);
-  G.earn(s, got);
+  // il cestino: quando è pieno, viaggio di andata e ritorno all'isola più vicina (~1/4 del giro dell'anello fra due isole)
+  if (trip > 0) {
+    trip--;
+    G.work(s, f, 1);
+    continue;
+  }
+  const got = f.sweep(z, Math.min(kg, g.bin - s.bin), g.tier);
+  G.stash(s, got);
+  if (s.bin >= g.bin * 0.98) {
+    trip = Math.ceil((2 * Math.min(55, 12 + z * 25)) / g.speed) + 2; // vicino al rifugio le isole sono a due passi
+    G.unload(s, s.bin);
+  }
   G.work(s, f, 1);
   // acquisti
   const next = TOOLS.find((x) => !s.tools.includes(x.id));

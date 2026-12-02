@@ -6,6 +6,7 @@ import { Field } from './field';
 export type State = {
   v: 2;
   kg: number; // crediti spendibili
+  bin: number; // kg nel cestino di Bidino (diventano crediti quando li scarichi)
   total: number; // kg raccolti in tutto (anche dai robot)
   tool: string; // attrezzo in mano
   tools: string[]; // attrezzi comprati
@@ -26,7 +27,7 @@ const KEY = 'trashme-save-v2';
 export function fresh(): State {
   const now = Date.now();
   return {
-    v: 2, kg: 0, total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0 }, bots: {}, perks: [], zoneSel: 0,
+    v: 2, kg: 0, bin: 0, total: 0, tool: 'mani', tools: ['mani'], tracks: { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }, bots: {}, perks: [], zoneSel: 0,
     pos: [0, 6, Math.PI], seen: [], field: '', started: now, saved: now, play: 0,
   };
 }
@@ -65,6 +66,7 @@ export function gear(s: State) {
     flow: Math.round(t.flow * (1 + TRACKS[1].per * trackLv(s, 'flusso'))),
     pull: t.pull * (1 + TRACKS[1].per * trackLv(s, 'flusso')),
     speed: t.speed * (1 + TRACKS[2].per * trackLv(s, 'ruote')),
+    bin: t.bin * (1 + TRACKS[3].per * trackLv(s, 'cestino')),
   };
 }
 export const trackCost = (s: State, tr: Track) => tr.base * Math.pow(tr.growth, trackLv(s, tr.id)) * toolScale(s);
@@ -86,7 +88,7 @@ export function buyTool(s: State, t: Tool) {
   s.kg -= t.cost;
   s.tools.push(t.id);
   s.tool = t.id;
-  s.tracks = { raggio: 0, flusso: 0, ruote: 0 }; // attrezzo nuovo, potenziamenti da rifare (costano in scala)
+  s.tracks = { raggio: 0, flusso: 0, ruote: 0, cestino: 0 }; // attrezzo nuovo, potenziamenti da rifare (costano in scala)
   return true;
 }
 export function buyPerk(s: State, id: string) {
@@ -99,7 +101,21 @@ export function buyPerk(s: State, id: string) {
 
 // ---------- soldi ----------
 export const creditMult = (s: State) => (hasPerk(s, 'riciclo2') ? 2.5 : hasPerk(s, 'riciclo') ? 1.5 : 1);
-/** Kg raccolti: diventano crediti (col moltiplicatore del riciclo). */
+/** Rifiuto arrivato nel cestino di Bidino: conta per la pulizia, i crediti arrivano allo scarico. */
+export function stash(s: State, kg: number) {
+  s.total += kg;
+  s.bin += kg;
+}
+/** Scarica fino a `kg` dal cestino: ritorna i crediti guadagnati. */
+export function unload(s: State, kg: number) {
+  const k = Math.min(kg, s.bin);
+  s.bin -= k;
+  if (s.bin < 1e-6) s.bin = 0;
+  const c = k * creditMult(s);
+  s.kg += c;
+  return c;
+}
+/** Kg raccolti dai robot: diventano subito crediti (col moltiplicatore del riciclo). */
 export function earn(s: State, kg: number) {
   s.total += kg;
   s.kg += kg * creditMult(s);

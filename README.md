@@ -6,6 +6,9 @@ della precedente. I rifiuti volano nel bocchettone; gli ingombranti sono finti m
 Fiot Pando, Container Marsk…). Dove pulisci rinasce il prato, poi fiori, cespugli e alberi.
 
 - Pulizia a peso e a percentuale: contatore del mondo, barra della zona, crediti = kg riciclati.
+- Cestino: quello che aspiri va nel cestino di Bidino (capienza per attrezzo + potenziamento "Cestino più grande").
+  Pieno = non aspira più: si scarica nell'anello di un'isola ecologica (rifugio + ~55 sparse a metà di ogni anello, faro
+  verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
 - Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
   potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Robot: lavorano in tempo reale nella zona dove sei (li vedi aspirare), fuori scena nelle altre, e a gioco chiuso

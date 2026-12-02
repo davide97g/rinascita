@@ -5,7 +5,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { BOTS, PERKS, TOOLS, TRACKS, TRASH, ZONES, type Bot } from './data';
+import { BOTS, PERKS, STATIONS, STATION_R, TOOLS, TRACKS, TRASH, ZONES, type Bot } from './data';
 import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, zoneAt, zoneDist, type Item } from './field';
 import * as G from './game';
 import { fmtKg, fmtTime } from './format';
@@ -18,7 +18,7 @@ import { makeBidino } from './models/bidino';
 import { makeTool } from './models/tools';
 import { makeRobot } from './models/robots';
 import { pull, push } from './sync';
-import { buildHome, buildFence } from './props';
+import { buildHome, buildFence, buildStation } from './props';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -101,6 +101,38 @@ scene.add(nature.root);
 const home = buildHome();
 home.position.y = groundY(0, 0);
 scene.add(home);
+const stations = STATIONS.map((st, i) => {
+  const m = buildStation(i === 0);
+  m.group.position.set(st.x, groundY(st.x, st.z), st.z);
+  if (i) m.group.rotation.y = Math.atan2(-st.x, -st.z);
+  scene.add(m.group);
+  return { ...st, ...m };
+});
+/** Isola ecologica aperta più vicina. */
+function nearestStation() {
+  let best = stations[0], bd = 1e9;
+  for (const st of stations) {
+    if (!G.zoneOpen(field, st.zone)) continue;
+    const d = Math.hypot(st.x - P.x, st.z - P.z);
+    if (d < bd) {
+      bd = d;
+      best = st;
+    }
+  }
+  return { st: best, d: bd };
+}
+// freccia sopra Bidino verso l'isola più vicina, quando il cestino è quasi pieno
+const arrow = new THREE.Group();
+{
+  const am = new THREE.MeshStandardMaterial({ color: 0xffcc33, emissive: 0xffaa00, emissiveIntensity: 0.6, roughness: 0.4 });
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.7, 4), am);
+  head.rotation.x = Math.PI / 2;
+  head.position.z = 0.55;
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.7), am);
+  arrow.add(head, tail);
+  arrow.visible = false;
+  scene.add(arrow);
+}
 let fence: THREE.Object3D | null = null;
 let fenceOpen = -1;
 function syncFence() {
@@ -355,16 +387,17 @@ function updatePuffs(dt: number) {
 let gainAcc = 0, gainAt = 0;
 function arrive(f: Flyer) {
   const t = TRASH[f.kind];
-  G.earn(s, f.kg);
+  if (f.by === 'me') G.stash(s, f.kg);
+  else G.earn(s, f.kg);
   const nz = f.to();
   dust(nz, 0.25 + t.tier * 0.12, 2);
   if (f.by === 'me') {
     sfx.pop(t.tier);
     toolKick = Math.min(1, toolKick + 0.25 + t.tier * 0.1);
-    gainAcc += f.kg * G.creditMult(s);
+    gainAcc += f.kg;
     const first = !s.seen.includes(t.id);
     if (first) s.seen.push(t.id);
-    if (t.tier >= 4 || first) bigCard(t.name, f.kg * G.creditMult(s), first);
+    if (t.tier >= 4 || first) bigCard(t.name, f.kg, first);
     if (t.tier >= 4) {
       sfx.bigOne();
       shake = Math.min(1, shake + 0.15 * (t.tier - 2));
@@ -552,9 +585,20 @@ function updatePlayer(dt: number) {
 
   // risucchio
   const on = sucking();
-  let mine = 0;
-  for (const f of flyers) if (f.by === 'me') mine++;
-  if (on && toolModel) {
+  let mine = 0, mineKg = 0;
+  for (const f of flyers)
+    if (f.by === 'me') {
+      mine++;
+      mineKg += f.kg;
+    }
+  const full = s.bin + mineKg >= g.bin * 0.999;
+  if (full && s.bin >= g.bin * 0.98 && !fullWarned) {
+    fullWarned = true;
+    sfx.cantAfford();
+    toast(G.hasPerk(s, 'corriere') ? 'Cestino pieno! Arriva il drone corriere…' : 'Cestino pieno! Portalo a scaricare: segui la freccia.');
+  }
+  if (s.bin < g.bin * 0.5) fullWarned = false;
+  if (on && toolModel && !full) {
     const cx = P.x + Math.sin(P.h) * g.radius * 0.45, cz = P.z + Math.cos(P.h) * g.radius * 0.45;
     const cand: Item[] = [];
     let heavy: Item | null = null;
@@ -571,9 +615,13 @@ function updatePlayer(dt: number) {
     let room = g.flow - mine;
     const nz = toolModel.nozzle;
     const to = () => nz.getWorldPosition(new THREE.Vector3());
+    let space = g.bin - s.bin - mineKg;
     for (const it of cand) {
       if (room <= 0) break;
+      const kg = TRASH[it.kind].kg;
+      if (kg > space && (s.bin + mineKg > 0 || kg > g.bin * 1.5)) continue; // non ci sta: prima si scarica
       launch(it, 'me', to, g.pull, g.radius);
+      space -= kg;
       room--;
     }
     if (heavy && !cand.length && now - heavyHintAt > 6) {
@@ -582,12 +630,78 @@ function updatePlayer(dt: number) {
       toast(`${TRASH[(heavy as Item).kind].name}: troppo pesante. Serve ${need ? need.name : 'un attrezzo più forte'}.`);
     }
   }
+  updateBin(dt, g.bin);
   flowLoad.v += ((mine / Math.max(1, g.flow)) - flowLoad.v) * Math.min(1, dt * 6);
   setSuck(on, flowLoad.v, Math.min(1, TOOLS.findIndex((t) => t.id === s.tool) / (TOOLS.length - 1)));
   toolKick *= Math.exp(-dt * 8);
   const riding = toolModel?.mount === 'ride';
   bidino.anim(now, dt, { speed: P.speed, sucking: on, riding });
   toolModel?.anim(now, dt, { speed: P.speed, sucking: on, power: Math.min(1, flowLoad.v + toolKick) });
+}
+
+// ---------- cestino: scarico alle isole ecologiche ----------
+let fullWarned = false, unloading = false, unloadGot = 0, unloadFl = 0, courierT = 0;
+function updateBin(dt: number, cap: number) {
+  const { st, d } = nearestStation();
+  // scarico: dentro l'anello dell'isola il cestino si svuota in ~2 s
+  const at = d < STATION_R;
+  if (at && s.bin > 0) {
+    if (!unloading) {
+      unloading = true;
+      unloadGot = 0;
+    }
+    const k = Math.max(cap / 2, 0.5) * dt;
+    const c = G.unload(s, k);
+    unloadGot += c;
+    unloadFl += dt;
+    if (unloadFl > 0.12) {
+      unloadFl = 0;
+      sfx.pop(1 + Math.floor(Math.random() * 3));
+      dust(new THREE.Vector3(st.x + (Math.random() - 0.5) * 5, groundY(st.x, st.z) + 2, st.z + (Math.random() - 0.5) * 3), 0.6, 2);
+    }
+    if (s.bin <= 0) finishUnload();
+  } else if (unloading) finishUnload();
+  // drone corriere (bonus): svuota quando è pieno, ovunque
+  if (G.hasPerk(s, 'corriere') && s.bin >= cap * 0.98 && !at) {
+    courierT += dt;
+    if (courierT > 4) {
+      courierT = 0;
+      dust(new THREE.Vector3(P.x, groundY(P.x, P.z) + 2.5, P.z), 0.8, 8);
+      const c = G.unload(s, s.bin);
+      sfx.upgrade();
+      floatAt(P.x, P.z, '+' + fmtKg(c) + ' crediti', true);
+      save();
+    }
+  } else courierT = 0;
+  // freccia: quando il cestino è quasi pieno (o pieno di roba e fermo lontano)
+  const show = s.bin >= cap * 0.85 && !at && !(G.hasPerk(s, 'corriere'));
+  arrow.visible = show;
+  if (show) {
+    const gy = groundY(P.x, P.z);
+    arrow.position.set(P.x, gy + 2.4 + (toolModel?.mount === 'ride' ? 2 : 0) + Math.sin(now * 4) * 0.15, P.z);
+    arrow.rotation.y = Math.atan2(st.x - P.x, st.z - P.z);
+    arrow.scale.setScalar(1 + G.gear(s).radius * 0.05);
+  }
+  for (const x of stations) {
+    const k = s.bin / cap;
+    (x.beam.material as THREE.MeshBasicMaterial).opacity = 0.08 + 0.3 * k * k;
+    x.beam.visible = G.zoneOpen(field, x.zone);
+    x.ring.scale.setScalar(1 + Math.sin(now * 3) * 0.03);
+  }
+}
+function finishUnload() {
+  unloading = false;
+  if (unloadGot > 0) {
+    sfx.upgrade();
+    bigCard('Scaricato!', unloadGot, false);
+    save();
+  }
+  unloadGot = 0;
+}
+function floatAt(x: number, z: number, text: string, big: boolean) {
+  const v = new THREE.Vector3(x, groundY(x, z) + 2, z).project(camera);
+  const r = canvas.getBoundingClientRect();
+  floater(r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height, text, big);
 }
 
 // ---------- camera ----------
@@ -634,11 +748,24 @@ function updateCamera(dt: number) {
 const bot = {
   on: q.has('bot'),
   a: 0,
+  going: false,
   input(): [number, number] {
     // spirale larga attorno al rifugio, sempre aspirando
-    this.a += 0.004;
-    const r = 6 + this.a * 4;
-    const tx = Math.cos(this.a * 3) * r, tz = Math.sin(this.a * 3) * r;
+    // cestino pieno: va a scaricare, poi riprende la spirale
+    const cap = G.gear(s).bin;
+    if (s.bin >= cap * 0.95) this.going = true;
+    if (this.going && s.bin <= 0) this.going = false;
+    let tx: number, tz: number;
+    if (this.going) {
+      const { st } = nearestStation();
+      tx = st.x;
+      tz = st.z;
+    } else {
+      this.a += 0.004;
+      const r = 6 + this.a * 4;
+      tx = Math.cos(this.a * 3) * r;
+      tz = Math.sin(this.a * 3) * r;
+    }
     const dx = tx - P.x, dz = tz - P.z, l = Math.hypot(dx, dz) || 1;
     // input in coordinate camera
     const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
@@ -713,7 +840,7 @@ function renderToolCard() {
   const i = TOOLS.findIndex((t) => t.id === s.tool), g = G.gear(s);
   $('toolIc').textContent = TOOL_IC[i] || '1';
   $('toolName').textContent = TOOLS[i].name;
-  $('toolStats').textContent = `forza ${g.tier} · portata ${g.radius.toFixed(1)} m`;
+  $('toolStats').textContent = `forza ${g.tier} · portata ${g.radius.toFixed(1)} m · cestino ${fmtKg(g.bin)}`;
 }
 let lastZone = -2;
 function hud() {
@@ -730,6 +857,11 @@ function hud() {
   $('zKg').textContent = `${fmtKg(field.zoneKg[z])} / ${fmtKg(field.zoneKg0[z])}`;
   $('zPct').textContent = fmtPct(pct);
   $('cash').textContent = fmtKg(s.kg);
+  const cap = G.gear(s).bin, bk = Math.min(1, s.bin / cap);
+  $('binBar').style.width = (bk * 100).toFixed(1) + '%';
+  $('binKg').textContent = `${fmtKg(s.bin)} / ${fmtKg(cap)}`;
+  $('binChip').classList.toggle('full', bk >= 0.98);
+  $('binChip').classList.toggle('warn', bk >= 0.85 && bk < 0.98);
   const ar = G.autoRate(s, field);
   $('rate').textContent = ar > 0 ? `robot +${fmtKg(ar)}/s` : '';
   $('shopBtn').classList.toggle('dot', affordable());
@@ -830,7 +962,7 @@ function renderShop(force: boolean) {
       const own = s.tools.includes(t.id), cur = s.tool === t.id;
       const prevOwned = i === 0 || s.tools.includes(TOOLS[i - 1].id);
       row({
-        pic: thumb('tool', t.id), title: t.name, n: `forza ${t.tier}`, desc: t.desc, stat: `portata ${t.radius} m · ${t.flow} in volo · ${t.speed} m/s`,
+        pic: thumb('tool', t.id), title: t.name, n: `forza ${t.tier}`, desc: t.desc, stat: `portata ${t.radius} m · cestino ${fmtKg(t.bin)} · ${t.flow} in volo · ${t.speed} m/s`,
         btn: cur ? 'In mano' : own ? 'Usa' : fmtKg(t.cost), small: !own ? 'compra' : undefined, cost: own ? undefined : t.cost, dis: cur || (!own && !prevOwned), eq: cur,
         cls: cur ? 'cur' : !own && !prevOwned ? 'locked' : '',
         on: () => {
@@ -853,7 +985,7 @@ function renderShop(force: boolean) {
   } else if (tab === 'robot') {
     const open = G.zonesOpen(field);
     if (s.zoneSel >= open) s.zoneSel = open - 1;
-    note('I robot lavorano nella zona che scegli, anche quando il gioco è chiuso (al 60%). Se la zona finisce passano alla prossima.');
+    note('I robot scaricano da soli: i loro kg diventano subito crediti. Lavorano nella zona che scegli, anche a gioco chiuso (al 60%); se la zona finisce passano alla prossima.');
     const zs = document.createElement('div');
     zs.className = 'zsel';
     ZONES.forEach((z, i) => {
@@ -1219,7 +1351,7 @@ async function boot() {
     workAt = now;
     canvas.focus();
     if (away > 5) await catchUp(away, fromServer);
-    if (s.total === 0) toast('Tieni premuto per aspirare. Comincia dalle lattine!');
+    if (s.total === 0) toast('Tieni premuto per aspirare. Quando il cestino è pieno, scaricalo all’isola ecologica accanto al rifugio.');
   };
   play.onclick = go;
   if (q.has('play') || q.has('bot')) go();

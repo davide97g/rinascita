@@ -52,6 +52,16 @@
       .money { background: var(--yellow); }
       .money .big { font-family: var(--head); font-size: clamp(20px, 3.4vw, 30px); line-height: 1; font-variant-numeric: tabular-nums; }
       .money .rate { font-size: 11px; font-weight: 900; color: #6b4e00; }
+      .bin { min-width: 132px; padding: 5px 10px 6px; }
+      .bin .lbl { font-size: 10px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
+      .bin .bar { height: 10px; margin: 3px 0 1px; }
+      .bin .bar i { background: linear-gradient(#8fd0ff, var(--blue)); transition: width .15s; }
+      .bin .bk { font-size: 11px; font-weight: 900; font-variant-numeric: tabular-nums; }
+      .bin.warn .bar i { background: linear-gradient(#ffe07a, #ffb020); }
+      .bin.full { background: #ffd9d4; animation: full .6s ease-in-out infinite alternate; }
+      .bin.full .bar i { background: linear-gradient(#ff8a7a, var(--red)); }
+      .bin.full .lbl::after { content: " pieno!"; color: var(--red); }
+      @keyframes full { to { transform: scale(1.06); } }
       .icon-btn { pointer-events: auto; background: var(--paper); border: 3px solid var(--line); border-radius: 12px; box-shadow: 0 3px 0 var(--line); padding: 3px 10px; font-weight: 900; font-size: 13px; }
       .icon-btn[aria-pressed="true"] { background: #ffd9d4; }
 
@@ -176,6 +186,11 @@
           <div class="big" id="cash">0 kg</div>
           <div class="rate" id="rate"></div>
         </div>
+        <div class="chip bin" id="binChip">
+          <div class="lbl">Cestino</div>
+          <div class="bar"><i id="binBar"></i></div>
+          <div class="bk" id="binKg">0 / 0 kg</div>
+        </div>
         <button class="icon-btn" id="mute" aria-pressed="false" title="Muto (M)">Audio</button>
       </div>
     </div>
@@ -184,7 +199,7 @@
       <div class="tool-card"><div class="ic" id="toolIc">1</div><div><div class="tn" id="toolName">Pinza</div><div class="ts" id="toolStats"></div></div></div>
       <button class="big-btn" id="shopBtn">Shop<span class="k">B</span></button>
     </div>
-    <div class="help" id="help"><kbd>WASD</kbd> muovi · <kbd>tieni click</kbd> o <kbd>spazio</kbd> aspira · trascina per girare · <kbd>B</kbd> shop · <kbd>M</kbd> muto</div>
+    <div class="help" id="help"><kbd>WASD</kbd> muovi · <kbd>tieni click</kbd> o <kbd>spazio</kbd> aspira · cestino pieno? scarica all'isola ecologica · trascina per girare · <kbd>B</kbd> shop · <kbd>M</kbd> muto</div>
 
     <div class="pad" id="pad" hidden>
       <div class="joy" id="joy"><i id="knob"></i></div>

@@ -1,7 +1,7 @@
 // Il campo dei rifiuti: mondo quadrato di 1536 m, celle da 4 m, fino a 8 rifiuti per cella più i colossi
 // (auto, furgoni, container) su un reticolo di 16 m. Tutto deriva da un hash: si salva solo un bit per rifiuto
 // ("raccolto"), il resto si ricalcola. Nessuna dipendenza da three: lo usano anche sim e test.
-import { TRASH, ZONES, type Tier } from './data';
+import { STATIONS, STATION_R, TRASH, ZONES, type Tier } from './data';
 
 export const WORLD = 1536;
 export const HALF = WORLD / 2;
@@ -116,6 +116,12 @@ export class Field {
       const n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5));
       this.cellCount[c] = Math.min(SLOTS, Math.max(d < 11 ? 0 : 2, n));
     }
+    // isole ecologiche: piazzola sgombra attorno
+    for (const st of STATIONS) {
+      const r = STATION_R + 3;
+      for (let i = Math.floor((st.x - r + HALF) / CELL); i <= Math.floor((st.x + r + HALF) / CELL); i++)
+        for (let j = Math.floor((st.z - r + HALF) / CELL); j <= Math.floor((st.z + r + HALF) / CELL); j++) if (i >= 0 && j >= 0 && i < N && j < N) this.cellCount[j * N + i] = 0;
+    }
     // colossi sul reticolo: svuotano le celle che coprono
     for (let l = 0; l < NL * NL; l++) {
       const li = l % NL, lj = Math.floor(l / NL);
@@ -123,6 +129,7 @@ export class Field {
       const cz = cellOf(x, z);
       const zone = cz < 0 ? -1 : this.cellZone[cz];
       if (zone < 3 || hash(l, 4) > 0.22 + zone * 0.06) continue;
+      if (STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < STATION_R + 9)) continue;
       const k = pickKind(BIG, zone, hash(l, 8));
       if (k < 0) continue;
       this.big[l] = k;
