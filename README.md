@@ -27,7 +27,7 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   Pinza (350 g, ~1 min) apre lattine e bottiglie, poi la scala rapida fino allo Spiritello (~9 min). Tutorial guidato
   (`src/tutorial.ts`, scheda in basso + freccia, si salta; passo in `State.tut`).
 - Shop: 8 attrezzi (forza 0-6: bocchetta → pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
-- Eventi a sorpresa (`src/events.ts`): dopo il 2° attrezzo o 5 minuti, ogni 3,5-5 minuti di gioco attivo uno tra
+- Eventi a sorpresa (`src/events.ts`): dopo il Dysan e il tutorial (o 7 minuti), ogni 3,5-5 minuti di gioco attivo uno tra
   Pioggia d'oro (rifiuti d'oro dal cielo), Scarico abusivo (un camion scarica una montagna di sacchi e scatole da
   aspirare), Ora di punta (crediti ×2 per 45 s) e Tromba d'aria (un vortice ti butta i rifiuti nel bocchettone).
   Valgono ~35-40 s del guadagno recente: +10-15% in una sessione. Chip col timer in basso.
@@ -42,8 +42,6 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   Neve → Deserto → Campagna II…), con un'altra mappa, nomi e colori delle zone, scenario e pesi dei rifiuti. Si riparte
   con la pinza (crediti, attrezzi, potenziamenti, robot e bonus azzerati); restano personaggi, album, trofei, livelli.
   Ogni mondo pulito dà +50% di crediti e di velocità dei robot per sempre. I salvataggi vecchi sono il mondo 1.
-- Shop: 7 attrezzi (forza 1-6: pinza → Dysan → Spiritello → Kercher → spazzatrice → turbina → buco nero),
-  potenziamenti per attrezzo, 7 robot automatici per zona, bonus.
 - Stile (scheda dello shop): 8 cappelli, 7 vernici, 4 scie per Bidino e Cingo; si sbloccano con livelli, trofei,
   rifiuti d'oro trovati o si comprano coi crediti (`src/cosmetics.ts`, modelli in `src/models/accessories.ts`,
   scie in `src/trail.ts`). Test: `?hat=corona&paint=oro&trail=arcobaleno`.
@@ -54,6 +52,9 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   (60%, 100% con "Turni di notte"). Il server salva lo stato e i kg/s dei robot; al ritorno dice quanto tempo è
   passato col suo orologio e il gioco mostra il recupero con il mondo che si pulisce sotto gli occhi.
 
+- Confronti col mondo vero (`src/compare.ts`): a ogni soglia di tonnellate raccolte (0,1 t … 50.000 t) un banner tipo
+  "Come il Brasile in un'ora", lo storico nella scheda Mappa. Rifiuti urbani annui per paese: World Bank, What a Waste
+  2.0 (CC BY 4.0); Italia: ISPRA, Rapporto Rifiuti Urbani 2025 (29,9 Mt nel 2024).
 - Sfida del giorno (`src/daily.ts`, `src/dailyBoard.ts`): 3 minuti in un'arena di 60×60 m generata dalla data di Roma
   (piazzale, parco o spiaggia), uguale per tutti quel giorno. Attrezzo fisso (Kercher da gara, cestino 200 kg), isola
   ecologica sul lato nord, tre rifiuti d'oro da +60 kg. Punti = kg scaricati + bonus combo + oro; il cestino a fine
