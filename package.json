@@ -10,6 +10,7 @@
     "zip": "bun run build && cd dist && rm -f ../trash-me.zip && zip -qr ../trash-me.zip ."
   },
   "dependencies": {
+    "cannon-es": "0.20.0",
     "meshoptimizer": "^1.3.0",
     "three": "0.170.0"
   },

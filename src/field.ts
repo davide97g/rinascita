@@ -6,6 +6,7 @@ import { STATIONS, STATION_R, TRASH, ZONES, type Tier } from './data';
 export const WORLD = 1536;
 export const HALF = WORLD / 2;
 export const CELL = 4;
+export const PILE_TRAVEL = 3;
 export const N = WORLD / CELL; // 384 celle per lato
 export const SLOTS = 8;
 export const LAT = 4; // reticolo dei colossi: una cella ogni 4
@@ -106,6 +107,8 @@ export const cellX = (c: number) => (c % N) * CELL - HALF;
 export const cellZ = (c: number) => Math.floor(c / N) * CELL - HALF;
 
 const SMALL = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier >= 1 && k.t.tier <= 4);
+// Le forme aperte restano appoggiate a terra: non fanno da superfici piene per altri pezzi.
+const OPEN_TRASH = new Set(['sedia', 'bici', 'carrello', 'monopattino', 'ventilatore', 'vespina', 'cono']);
 const MICRO = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier === 0);
 const BIG = TRASH.map((t, i) => ({ t, i })).filter((k) => k.t.tier >= 5);
 function pickKind(list: { t: (typeof TRASH)[number]; i: number }[], zone: number, r: number) {
@@ -140,7 +143,9 @@ export class Field {
   readonly removed = new Uint8Array(Math.ceil(ITEMS / 8));
   total0 = 0;
   readonly piles = new Map<number, number[]>();
-  private readonly piled = new Set<number>();
+  readonly pileMembership = new Map<number, number>();
+  private readonly pileCells = new Set<number>();
+  readonly pilePositions = new Map<number, { x: number; z: number }>();
 
   constructor() {
     for (let c = 0; c < N * N; c++) {
@@ -202,7 +207,7 @@ export class Field {
     this.buildPiles();
   }
 
-  /** Addomestica la distribuzione già esistente: gli ID e il peso restano quelli del salvataggio. */
+  /** Riunisce gli oggetti già presenti in cumuli larghi, con i loro ID originali. */
   private buildPiles() {
     const it = {} as Item;
     for (let zone = 0; zone < ZONES.length; zone++) {
@@ -214,20 +219,34 @@ export class Field {
         const angle = (i + hash(seed, 81) * 0.65) * Math.PI * 2 / count;
         const distance = inner + (outer - inner) * (0.25 + 0.5 * hash(seed, 82));
         const x = Math.cos(angle) * distance, z = Math.sin(angle) * distance;
-        const radius = zone === 0 ? 5 + hash(seed, 83) * 4 : 9 + hash(seed, 83) * 9;
-        for (let dz = -radius; dz <= radius; dz += CELL) {
-          for (let dx = -radius; dx <= radius; dx += CELL) {
-            const c = cellOf(x + dx, z + dz);
-            if (c < 0 || this.cellZone[c] !== zone || this.piles.has(c)) continue;
-            const edge = Math.hypot(cellX(c) + CELL / 2 - x, cellZ(c) + CELL / 2 - z) / radius;
-            const layers = Math.min(this.cellCount[c], Math.ceil((1 - edge) * 11));
-            if (layers < 2) continue;
-            const ids = Array.from({ length: layers }, (_, i) => c * SLOTS + i);
-            const size = ids.map((id) => TRASH[this.item(id, it).kind].size);
-            // Alterna appoggi piccoli e ingombranti per lasciare sporgere i pezzi grossi.
-            ids.sort((a, b) => size[b % SLOTS] - size[a % SLOTS]);
+        const radius = zone === 0 ? 7 : 10 + hash(seed, 83) * 8;
+        for (let dz = -radius; dz <= radius; dz += CELL * 2) {
+          for (let dx = -radius; dx <= radius; dx += CELL * 2) {
+            if (Math.hypot(dx, dz) > radius + CELL) continue;
+            const candidate = cellOf(x + dx, z + dz);
+            if (candidate < 0) continue;
+            const c = candidate - candidate % 2 - (Math.floor(candidate / N) % 2) * N;
+            if (this.piles.has(c)) continue;
+            const cx = cellX(c) + CELL, cz = cellZ(c) + CELL;
+            if (zoneAt(cx, cz) !== zone || Math.hypot(cx, cz) < 15 ||
+                STATIONS.some((st) => Math.hypot(st.x - cx, st.z - cz) < STATION_R + 6)) continue;
+            const ids: number[] = [];
+            for (const cell of [c, c + 1, c + N, c + N + 1]) {
+              if (this.cellZone[cell] !== zone) continue;
+              for (let slot = 0; slot < this.cellCount[cell]; slot++) {
+                const id = cell * SLOTS + slot;
+                if (!OPEN_TRASH.has(TRASH[this.item(id, it).kind].id)) ids.push(id);
+              }
+            }
+            if (ids.length < 14) continue;
+            const sizes = new Map(ids.map((id) => [id, TRASH[this.item(id, it).kind].size]));
+            ids.sort((a, b) => sizes.get(b)! - sizes.get(a)!);
+            ids.length = Math.min(ids.length, 26);
             this.piles.set(c, ids);
-            for (const id of ids) this.piled.add(id);
+            for (const id of ids) {
+              this.pileMembership.set(id, c);
+              this.pileCells.add(Math.floor(id / SLOTS));
+            }
           }
         }
       }
@@ -285,9 +304,10 @@ export class Field {
     out.z = cellZ(c) + hash(id, 2) * CELL;
     out.yaw = hash(id, 3) * Math.PI * 2;
     out.tilt = (hash(id, 12) - 0.5) * 0.5;
-    if (this.piled.has(id)) {
-      out.x = cellX(c) + CELL / 2 + (hash(c, 96) - 0.5) * 1.7 + (hash(id, 1) - 0.5) * 0.55;
-      out.z = cellZ(c) + CELL / 2 + (hash(c, 97) - 0.5) * 1.7 + (hash(id, 2) - 0.5) * 0.55;
+    const moved = this.pilePositions.get(id);
+    if (moved) {
+      out.x = moved.x;
+      out.z = moved.z;
     }
     // nei cumuli più roba piccola, nelle radure qualche ingombrante isolato
     out.kind = pickKind(SMALL, zone, hash(id, 13));
@@ -337,14 +357,21 @@ export class Field {
     const i0 = Math.max(0, Math.floor((x - r + HALF) / CELL)), i1 = Math.min(N - 1, Math.floor((x + r + HALF) / CELL));
     const j0 = Math.max(0, Math.floor((z - r + HALF) / CELL)), j1 = Math.min(N - 1, Math.floor((z + r + HALF) / CELL));
     const it = {} as Item;
-    for (let j = j0; j <= j1; j++)
-      for (let i = i0; i <= i1; i++) {
+    // Un pezzo che rotola può restare associato alla cella originaria nel salvataggio.
+    const extra = this.pilePositions.size ? Math.ceil((PILE_TRAVEL + CELL + 0.5) / CELL) : 0;
+    for (let j = Math.max(0, j0 - extra); j <= Math.min(N - 1, j1 + extra); j++)
+      for (let i = Math.max(0, i0 - extra); i <= Math.min(N - 1, i1 + extra); i++) {
         const c = j * N + i, n = this.cellCount[c];
+        const halo = i < i0 || i > i1 || j < j0 || j > j1;
+        if (halo && !this.pileCells.has(c)) continue;
         for (let s = 0; s < n; s++) {
           const id = c * SLOTS + s;
           if (this.isRemoved(id)) continue;
+          const moved = this.pilePositions.get(id);
+          if (moved ? Math.max(Math.abs(moved.x - x), Math.abs(moved.z - z)) > r + 1 : halo) continue;
           fn(this.item(id, it));
         }
+        if (halo) continue;
         const m = microCell(c), mn = m < 0 ? 0 : this.microCount[m];
         for (let s = 0; s < mn; s++) {
           const id = MICRO_BASE + m * MSLOTS + s;

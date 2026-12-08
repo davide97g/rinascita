@@ -38,8 +38,9 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - Zone con un carattere: discarica a colline di rifiuti grigio-brune, periferia con asfalto, capannoni, muri rotti e
   lampioni, valle col fiume, pianura a campi arati con casolari, balle di fieno e filari di pioppi, costa con spiaggia,
   onde e schiuma, ombrelloni e pontili. Lo scenario è fuso in una mesh per riquadro da 192 m, con collisioni.
-- Cumuli sovrapposti in tutte le zone: quando rimuovi un appoggio, i pezzi sopra scendono, rimbalzano e si assestano.
-  I cumuli usano gli stessi rifiuti dei salvataggi precedenti. Lo smog si dirada nei quartieri ripuliti.
+- Cumuli in tutte le zone: i pezzi si assestano con gravità, attrito e collisioni col terreno e tra i rifiuti del cumulo.
+  Se togli un appoggio possono cadere o rotolare e l’aspiratore li trova nella nuova posizione. I cumuli usano gli stessi
+  rifiuti dei salvataggi precedenti. Lo smog si dirada nei quartieri ripuliti.
 - Altri mondi (prestigio): pulito il 95% del mondo, nella scheda Mappa si parte per un mondo nuovo (Campagna → Città →
   Neve → Deserto → Campagna II…), con un'altra mappa, nomi e colori delle zone, scenario e pesi dei rifiuti. Si riparte
   con la pinza (crediti, attrezzi, potenziamenti, robot e bonus azzerati); restano personaggi, album, trofei, livelli.

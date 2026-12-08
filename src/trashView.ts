@@ -8,7 +8,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { TRASH } from './data';
 import { BIG_BASE, CELL, HALF, LAT, N, NL, hash, type Field, type Item } from './field';
 import { groundNormal, groundY } from './terrain';
-import { createPilePhysics, PILE_SCALE, TRASH_SCALE } from './pilePhysics';
+import { createPilePhysics, TRASH_SCALE } from './pilePhysics';
 import { trashGeometry, trashMaterial } from './models/trash';
 
 type Group = { tiers: number[]; chunk: number; radius: number; big: boolean };
@@ -33,18 +33,18 @@ const _n = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), _e = new THREE.
 export const TOON = TRASH_SCALE;
 
 /** Matrice di un rifiuto appoggiato al terreno (inclinato sul pendio, yaw e tilt dall'hash). */
-export function itemMatrix(it: Item, out = new THREE.Matrix4(), lift = 0, tumble = 0, scale = 1) {
+export function itemMatrix(it: Item, out = new THREE.Matrix4()) {
   const t = TRASH[it.kind];
   const y = groundY(it.x, it.z);
   groundNormal(it.x, it.z, _n);
   _q.setFromUnitVectors(UP, _n);
-  _e.set(it.tilt * (t.tier >= 5 ? 0.3 : 1) + tumble, it.yaw, it.tilt * 0.6 * (t.tier >= 5 ? 0.3 : 1));
+  _e.set(it.tilt * (t.tier >= 5 ? 0.3 : 1), it.yaw, it.tilt * 0.6 * (t.tier >= 5 ? 0.3 : 1));
   _q2.setFromEuler(_e);
   _q.multiply(_q2);
   // un po' affondati nei cumuli, con taglia che varia del ±12%
-  const sc = (0.88 + hash(it.id, 40) * 0.24) * TOON[t.tier] * scale;
+  const sc = (0.88 + hash(it.id, 40) * 0.24) * TOON[t.tier];
   _s.set(sc, sc, sc);
-  _p.set(it.x, y + lift - t.size * 0.04, it.z);
+  _p.set(it.x, y - t.size * 0.04, it.z);
   return out.compose(_p, _q, _s);
 }
 
@@ -70,8 +70,10 @@ export function createTrashView(field: Field, low: boolean) {
   const root = new THREE.Group();
   const piles = createPilePhysics(field);
   function matrix(it: Item, out: THREE.Matrix4) {
-    const body = it.id < BIG_BASE ? piles.pose(it) : undefined;
-    return itemMatrix(it, out, body?.y, body?.tilt, body ? PILE_SCALE : 1);
+    const pose = it.id < BIG_BASE ? piles.pose(it) : undefined;
+    if (!pose) return itemMatrix(it, out);
+    const { origin, rotation, scale } = pose;
+    return out.compose(_p.set(origin.x, origin.y, origin.z), _q.set(rotation.x, rotation.y, rotation.z, rotation.w), _s.setScalar(scale));
   }
   const fade = { uCam: { value: new THREE.Vector3() } };
   const radius = (gi: number) => GROUPS[gi].radius * (low ? 0.7 : 1);
@@ -285,13 +287,10 @@ export function createTrashView(field: Field, low: boolean) {
       if (!loaded[gi].has(key)) loadChunk(gi, key);
       n++;
     }
-    piles.update(dt, (id) => {
-      const ch = where.get(id);
-      if (!ch) return;
-      const item = field.item(id, it), b = ch.kinds.get(item.kind)!;
-      matrix(item, _m).toArray(b.m, b.ids.indexOf(id) * 16);
-      dirty = true;
-    });
+    if (dt > 0) {
+      piles.prepare(x, z, refreshPiece);
+      piles.update(dt, refreshPiece);
+    }
     // riempie di nuovo se è cambiato qualcosa o la camera si è mossa/girata un po'
     sinceFill += dt;
     camera.getWorldDirection(_dir);
@@ -302,6 +301,13 @@ export function createTrashView(field: Field, low: boolean) {
       dirty = false;
       sinceFill = 0;
     }
+  }
+  function refreshPiece(id: number) {
+    const ch = where.get(id);
+    if (!ch) return;
+    const item = field.item(id, it), b = ch.kinds.get(item.kind)!;
+    matrix(item, _m).toArray(b.m, b.ids.indexOf(id) * 16);
+    dirty = true;
   }
   /** Carica subito tutto (all'avvio, dietro il caricamento). */
   function warm(x: number, z: number, camera: THREE.Camera) {
