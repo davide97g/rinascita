@@ -803,9 +803,9 @@ export function createDaily(ctx: DailyCtx) {
     });
     // ingressi: bottone sul titolo e nello shop
     const tb = document.createElement('button');
-    tb.className = 'big-btn dly-entry';
+    tb.className = 'title-action';
     tb.id = 'dlyTitleBtn';
-    tb.innerHTML = '<span>Sfida del giorno</span><small id="dlyTitleInfo">3 minuti · classifica di oggi</small>';
+    tb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M10 2h4m-2 4V2m0 7v4l2 2m4-8 2-2"/></svg><span><strong>Sfida del giorno</strong><small id="dlyTitleInfo">3 minuti · classifica di oggi</small></span>`;
     tb.onclick = () => open(false);
     $('play')?.insertAdjacentElement('afterend', tb);
     const sb = document.createElement('button');
@@ -1166,8 +1166,6 @@ body.daily .card-pop, body.daily .away, body.daily #shopBtnM, body.daily #goBtnM
 .dly-nick { display: grid; gap: 4px; font-weight: 900; font-size: 12.5px; }
 .dly-nick div { display: flex; gap: 6px; justify-content: center; }
 .dly-nick input { font: 800 15px var(--body); border: 3px solid var(--line); border-radius: 10px; padding: 5px 10px; width: 170px; -webkit-user-select: text; user-select: text; }
-.dly-entry { display: grid; justify-items: center; gap: 1px; background: var(--green) !important; color: #fff; text-shadow: 0 2px 0 var(--line); font-size: 20px !important; padding: 8px 22px !important; }
-.dly-entry small { font-family: var(--body); font-size: 11.5px; font-weight: 900; text-shadow: none; opacity: .95; }
 .dly-shop { display: grid; justify-items: center; line-height: 1.1; background: var(--green); color: #fff; padding: 3px 10px; min-width: 0; }
 .dly-shop b { font-size: 13px; white-space: nowrap; }
 .dly-shop small { font-size: 10px; font-weight: 800; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

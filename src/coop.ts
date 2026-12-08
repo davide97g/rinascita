@@ -50,23 +50,25 @@ export function mountCoopEntry() {
   if ($('coopTitleBtn')) return;
   injectCss();
   const tb = document.createElement('button');
-  tb.className = 'big-btn coop-entry';
+  tb.className = 'title-action';
   tb.id = 'coopTitleBtn';
-  tb.innerHTML = '<span>Gioca insieme</span><small>Online, fino a 5</small>';
+  tb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 2 4v2"/></svg><span><strong>Gioca insieme</strong><small>Online, fino a 5</small></span>`;
   ($('dlyTitleBtn') || $('play'))?.insertAdjacentElement('afterend', tb);
   const card = document.createElement('div');
   card.className = 'modal coop-modal';
   card.id = 'coopCard';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-labelledby', 'coopHeading');
   card.hidden = true;
   card.innerHTML = `<div class="card">
-    <div class="eyebrow">Multiplayer</div>
-    <h2>Gioca insieme</h2>
-    <p>Una partita nuova da zero, tutta vostra: vedete gli altri aspirare, il mondo pulito e i crediti sono in comune. Il tuo salvataggio da solo resta com’è.</p>
+    <h2 id="coopHeading">Gioca insieme</h2>
+    <p>Create una squadra fino a 5. Pulite lo stesso mondo, condividete crediti e punteggio.</p>
     <label class="coop-lbl">Il tuo nome<input id="coopNick" maxlength="16" placeholder="nickname" autocomplete="nickname" /></label>
     <button class="big-btn" id="coopCreate">Crea partita</button>
     <div class="coop-or">oppure entra con il codice di un amico</div>
     <form class="coop-join" id="coopJoin"><input id="coopCode" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button class="big-btn" id="coopGo">Entra</button></form>
-    <div class="coop-err" id="coopErr"></div>
+    <div class="coop-err" id="coopErr" role="status"></div>
     <button class="ghost" id="coopLobbyRank">Classifica squadre</button>
     <button class="ghost" id="coopCancel">Annulla</button>
   </div>`;
@@ -76,14 +78,23 @@ export function mountCoopEntry() {
     const n = nickIn.value.trim();
     if (n && n !== savedNick()) setNick(n);
   };
+  const closeLobby = () => {
+    card.hidden = true;
+    menu.inert = false;
+    tb.focus();
+  };
+  const menu = document.querySelector<HTMLElement>('#title .inner')!;
   tb.onclick = () => {
     nickIn.value = savedNick() || '';
     $('coopErr').textContent = '';
     card.hidden = false;
+    menu.inert = true;
+    nickIn.focus();
   };
   $('coopLobbyRank').onclick = () => void openTeamBoard();
-  $('coopCancel').onclick = () => (card.hidden = true);
-  card.addEventListener('click', (e) => e.target === card && (card.hidden = true));
+  $('coopCancel').onclick = closeLobby;
+  card.addEventListener('click', (e) => { if (e.target === card) closeLobby(); });
+  card.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLobby(); });
   $('coopCreate').onclick = () => {
     keepNick();
     location.href = urlWith('new');
@@ -818,8 +829,6 @@ const CSS = `
 .coop-board li span { overflow-wrap: anywhere; }
 .coop-board li b { margin-left: 10px; white-space: nowrap; }
 .coop-hud .ch-board { margin-bottom: 4px; }
-.coop-entry { display: grid; justify-items: center; gap: 1px; background: #3aa0ff !important; color: #fff; text-shadow: 0 2px 0 var(--line); font-size: 20px !important; padding: 8px 22px !important; }
-.coop-entry small { font-family: var(--body); font-size: 11.5px; font-weight: 900; text-shadow: none; opacity: .95; }
 .coop-modal { z-index: 16; }
 .coop-modal .card { max-width: 420px; gap: 9px; }
 .coop-modal p { font-size: 14px; }

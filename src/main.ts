@@ -292,7 +292,7 @@ const keys = new Set<string>();
 let mouseSuck = false, keySuck = false, padSuck = false;
 const joy = { x: 0, y: 0 };
 addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+  if ((!started && !daily.active) || (e.target as HTMLElement)?.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
   keys.add(k);
   if (k === ' ') {
@@ -2229,6 +2229,10 @@ const mark = (k: string) => {
 };
 function frame(t: number) {
   requestAnimationFrame(frame);
+  if (!started && !daily.active) {
+    last = t;
+    return;
+  }
   perfT = performance.now();
   if (started) adaptQuality(t - last, t);
   if (PERF) {
@@ -2424,6 +2428,7 @@ async function boot() {
     try {
       await coop.ready;
     } catch {
+      $('title').dataset.phase = 'error';
       $('loading').textContent = 'Partita non disponibile';
       return;
     }
@@ -2431,6 +2436,7 @@ async function boot() {
     if (f) field.decode(f);
     s.pos = [(Math.random() - 0.5) * 4, 7.5 + Math.random() * 2, 0]; // non tutti nello stesso punto
   } else {
+  $('loading').textContent = 'Cerco il tuo salvataggio…';
   const local = G.loadLocal();
   const remote = await pull();
   let st: G.State | null = local;
@@ -2525,17 +2531,20 @@ async function boot() {
   syncFence();
   cam.target.set(P.x, groundY(P.x, P.z) + 1, P.z);
   updateCamera(0);
+  $('loading').textContent = 'Preparo il mondo di gioco…';
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   view.warm(P.x, P.z, camera);
   hud();
   renderToolCard();
   const play = $<HTMLButtonElement>('play');
   play.disabled = false;
-  play.textContent = s.total > 0 ? 'Continua' : 'Gioca';
-  $('loading').textContent = s.total > 0 ? `${fmtKg(s.total)} raccolti finora` : 'mouse e WASD, o il pad sul telefono';
+  $('playLabel').textContent = s.total > 0 ? 'Continua' : 'Gioca';
+  $('loading').textContent = s.total > 0 ? `${fmtKg(s.total)} raccolti finora` : hasPad ? 'Usa il pad per muoverti' : 'WASD per muoverti · mouse per aspirare';
   const go = async () => {
     initAudio();
     $('title').hidden = true;
     started = true;
+    $('gameUI').inert = false;
     workAt = now;
     canvas.focus();
     if (away > 5) await catchUp(away, fromServer);
@@ -2547,7 +2556,8 @@ async function boot() {
   if (q.has('play') || q.has('bot') || coop) go();
   if (!coop) {
     daily.mount();
-    mountCoopEntry(); // bottone "Gioca insieme" sul titolo
+    mountCoopEntry();
+    $('title').dataset.phase = 'ready';
   }
   if (q.has('daily')) daily.open(true); // ?daily o ?daily=AAAA-MM-GG: dritti nella sfida
   setInterval(() => {
