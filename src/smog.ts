@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CELL, cellOf, hash, type Field } from './field';
 import { groundY } from './terrain';
 
-export function createSmog(field: Field, fog: THREE.Fog, sky: { top: THREE.Color; horizon: THREE.Color }, low: boolean) {
+export function createSmog(field: Field, fog: THREE.Fog, low: boolean) {
   const size = low ? 7 : 9;
   const spacing = 12;
   const geometry = new THREE.PlaneGeometry(1, 1);
@@ -46,7 +46,7 @@ export function createSmog(field: Field, fog: THREE.Fog, sky: { top: THREE.Color
   const matrix = new THREE.Matrix4();
   const day = new THREE.Color(0x69705a), dark = new THREE.Color(0x34392d);
   let sampleAt = -Infinity;
-  let amount = 0;
+  const haze = { amount: 0, color: uniforms.color.value };
   let target = 0;
 
   function pollution(x: number, z: number) {
@@ -63,10 +63,10 @@ export function createSmog(field: Field, fog: THREE.Fog, sky: { top: THREE.Color
     return ratio * THREE.MathUtils.smoothstep(count, 7, 42);
   }
 
-  // Il ciclo giorno/notte imposta prima luce e colori del cielo, poi lo smog li attenua.
+  // Lo smog aggiorna la visibilità e passa al ciclo giorno/notte il colore dell’aria.
   function update(x: number, z: number, dt: number, now: number, night: number, force = false) {
     uniforms.time.value = now;
-    const tint = uniforms.color.value.copy(day).lerp(dark, night);
+    haze.color.copy(day).lerp(dark, night);
     if (force || now - sampleAt >= 0.3) {
       sampleAt = now;
       target = pollution(x, z);
@@ -83,13 +83,10 @@ export function createSmog(field: Field, fog: THREE.Fog, sky: { top: THREE.Color
       alpha.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
     }
-    amount = force ? target : THREE.MathUtils.damp(amount, target, 2.2, dt);
-    fog.near = THREE.MathUtils.lerp(120, 23, amount);
-    fog.far = THREE.MathUtils.lerp(low ? 650 : 950, 116, amount);
-    fog.color.lerp(tint, amount * 0.8);
-    sky.horizon.lerp(tint, amount * 0.86);
-    sky.top.lerp(tint, amount * 0.65);
-    return amount;
+    haze.amount = force ? target : THREE.MathUtils.damp(haze.amount, target, 2.2, dt);
+    fog.near = THREE.MathUtils.lerp(120, 23, haze.amount);
+    fog.far = THREE.MathUtils.lerp(low ? 650 : 950, 116, haze.amount);
+    return haze;
   }
 
   return { mesh, update };

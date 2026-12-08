@@ -150,7 +150,7 @@ const arrived = arrivalFade(); // dopo un viaggio: il nome del mondo nuovo che s
 const field = new Field();
 const terrain = createTerrain(field);
 scene.add(terrain.group);
-const smog = createSmog(field, scene.fog as THREE.Fog, { top: SKY_TOP, horizon: SKY_HOR }, low);
+const smog = createSmog(field, scene.fog as THREE.Fog, low);
 scene.add(smog.mesh);
 scene.add(createScenery()); // lampioni, casolari, palazzi, pini… del tema (src/scenery.ts)
 const view = createTrashView(field, low);
@@ -2295,10 +2295,8 @@ function frame(t: number) {
   mark('view');
   nature.update(P.x, P.z, now);
   terrain.uniforms.uTime.value = now;
-  dn.update(dt, coop ? coop.playTime() : s.play, P.x, P.z, cleanAt, now); // giorno-notte (in multiplayer l'ora della stanza)
   const haze = smog.update(P.x, P.z, dt, now, dn.state.night);
-  sun.intensity *= 1 - haze * 0.32;
-  renderer.toneMappingExposure *= 1 - haze * 0.13;
+  dn.update(dt, coop ? coop.playTime() : s.play, P.x, P.z, cleanAt, now, haze); // in multiplayer segue l'ora della stanza
   setNight(dn.state.night); // grilli e gufo
   setMood(dn.state.night > 0.5 ? 'notte' : 'tema'); // brani Suno (se ci sono): di notte il suo
   mark('nature');

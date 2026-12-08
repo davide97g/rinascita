@@ -270,7 +270,7 @@ export function createDayNight(o: DayNightOpts) {
 
   const state = { u: fixed ?? START, night: 0, dusk: 0, game: fixed ?? START };
   /** Applica l'ora u a luci, cielo, nebbia ed effetti. */
-  function apply(u: number) {
+  function apply(u: number, haze?: { amount: number; color: THREE.Color }) {
     const S = sample(u);
     state.u = ((u % 1) + 1) % 1;
     // sole: da est (alba, u=0) a ovest (tramonto, u≈0.675), poi sotto l'orizzonte; la luna di notte
@@ -302,6 +302,11 @@ export function createDayNight(o: DayNightOpts) {
       skyAt = performance.now();
       skyU = findSky();
     }
+    const hazeAmount = haze?.amount ?? 0;
+    if (haze) {
+      cur.top.lerp(haze.color, hazeAmount * 0.6);
+      cur.hor.lerp(haze.color, hazeAmount * 0.72);
+    }
     tTop(cur.top);
     tHor(cur.hor);
     tFog(cur.hor);
@@ -310,8 +315,8 @@ export function createDayNight(o: DayNightOpts) {
     tHg(cur.hg);
     tHi(S.hi);
     tKc(cur.kc);
-    tKi(S.ki * swK);
-    tEx(S.ex);
+    tKi(S.ki * swK * (1 - hazeAmount * 0.32));
+    tEx(S.ex * (1 - hazeAmount * 0.13));
     tBs(1 + S.bl, 0);
     tBt(1 - S.bl * 0.35);
     // fari e anelli delle isole brillano di più col buio
@@ -333,10 +338,10 @@ export function createDayNight(o: DayNightOpts) {
   }
 
   /** Ogni frame. `play` = secondi giocati (l'ora segue il gioco, non l'orologio). */
-  function update(dt: number, play: number, px: number, pz: number, clean: (x: number, z: number) => boolean, t: number) {
+  function update(dt: number, play: number, px: number, pz: number, clean: (x: number, z: number) => boolean, t: number, haze?: Parameters<typeof apply>[1]) {
     const u = fixed ?? (START + play / cycle) % 1;
     state.game = u;
-    apply(u);
+    apply(u, haze);
     night.uniforms.uT.value = t;
     // lucciole: dove l'erba è pulita, quando fa buio
     const want = state.night > 0.2 ? Math.round(FN * Math.min(1, (state.night - 0.2) * 1.6)) : 0;
