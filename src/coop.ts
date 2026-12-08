@@ -14,8 +14,8 @@ import { fmtKg } from './format';
 import { playerId } from './sync';
 import { nick as savedNick, setNick } from './dailyBoard';
 
-const PROTO = 1;
-const MAX_PLAYERS = 6;
+const PROTO = 2;
+const MAX_PLAYERS = 5;
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -52,7 +52,7 @@ export function mountCoopEntry() {
   const tb = document.createElement('button');
   tb.className = 'big-btn coop-entry';
   tb.id = 'coopTitleBtn';
-  tb.innerHTML = '<span>Gioca insieme</span><small>online, fino a 6 · partita nuova</small>';
+  tb.innerHTML = '<span>Gioca insieme</span><small>Online, fino a 5</small>';
   ($('dlyTitleBtn') || $('play'))?.insertAdjacentElement('afterend', tb);
   const card = document.createElement('div');
   card.className = 'modal coop-modal';
@@ -67,6 +67,7 @@ export function mountCoopEntry() {
     <div class="coop-or">oppure entra con il codice di un amico</div>
     <form class="coop-join" id="coopJoin"><input id="coopCode" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button class="big-btn" id="coopGo">Entra</button></form>
     <div class="coop-err" id="coopErr"></div>
+    <button class="ghost" id="coopLobbyRank">Classifica squadre</button>
     <button class="ghost" id="coopCancel">Annulla</button>
   </div>`;
   document.body.appendChild(card);
@@ -80,6 +81,7 @@ export function mountCoopEntry() {
     $('coopErr').textContent = '';
     card.hidden = false;
   };
+  $('coopLobbyRank').onclick = () => void openTeamBoard();
   $('coopCancel').onclick = () => (card.hidden = true);
   card.addEventListener('click', (e) => e.target === card && (card.hidden = true));
   $('coopCreate').onclick = () => {
@@ -110,6 +112,41 @@ type Remote = {
   root: THREE.Object3D | null; char: CharModel | null; tool: ToolModel | null; label: THREE.Sprite;
   buf: Sample[]; x: number; z: number; h: number; f: number; speed: number; seen: boolean; dustT: number; baleT: number; y: number;
 };
+
+async function openTeamBoard(mine?: { rank: number; kg: number }) {
+  let dialog = document.querySelector<HTMLDialogElement>('#coopBoard');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'coopBoard';
+    dialog.className = 'coop-board';
+    dialog.innerHTML = `<h2>Classifica squadre</h2><p></p><ol></ol><form method="dialog"><button class="big-btn">Chiudi</button></form>`;
+    document.body.appendChild(dialog);
+  }
+  const status = dialog.querySelector('p')!, list = dialog.querySelector('ol')!;
+  status.textContent = 'Caricamento…';
+  list.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+  try {
+    const url = new URL(COOP_URL.replace(/^ws/, 'http'));
+    url.pathname = '/coop/leaderboard';
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(String(response.status));
+    const { rows } = await response.json() as { rows: { rank: number; code: string; members: string[]; kg: number }[] };
+    status.textContent = mine?.rank ? `La tua squadra è #${mine.rank} · ${fmtKg(mine.kg)}`
+      : rows.length ? 'Kg scaricati dalla squadra' : 'Ancora nessuna squadra in classifica.';
+    for (const row of rows) {
+      const li = document.createElement('li');
+      const team = document.createElement('span');
+      const score = document.createElement('b');
+      team.textContent = `${row.members.join(', ')} · ${row.code}`;
+      score.textContent = fmtKg(row.kg);
+      li.append(team, score);
+      list.appendChild(li);
+    }
+  } catch {
+    status.textContent = 'Classifica al momento irraggiungibile.';
+  }
+}
 
 export type CoopCtx = {
   scene: THREE.Scene;
@@ -152,6 +189,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
   let joinedOnce = false, left = false, fatal = '';
   let retry = 0, online = false;
   let robotsKg = 0;
+  let team = { rank: 0, kg: 0 };
   const remotes = new Map<string, Remote>();
   let readyRes: (() => void) | null = null, readyRej: ((e: Error) => void) | null = null;
   const ready = new Promise<void>((res, rej) => ((readyRes = res), (readyRej = rej)));
@@ -352,6 +390,10 @@ export function createCoop(ctx: CoopCtx, param: string) {
         if (isHost !== hostWas) ctx.hostChanged(isHost);
         break;
       }
+      case 'team-score':
+        team = { rank: m.rank, kg: m.kg };
+        renderHud();
+        break;
       case 'pot':
         pot = m.pot;
         if (typeof m.ack === 'number') inflight.delete(m.ack);
@@ -548,7 +590,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
     hud = document.createElement('div');
     hud.className = 'coop-hud';
     hud.id = 'coopHud';
-    hud.innerHTML = `<div class="ch-top"><button class="ch-code" id="coopToggle" aria-expanded="false"><span class="dot"></span><b id="coopCodeTxt">…</b><small id="coopCount"></small></button><button class="icon-btn" id="coopInvite">Invita</button><button class="icon-btn" id="coopLeave">Esci</button></div><div class="ch-list" id="coopList"></div>`;
+    hud.innerHTML = `<div class="ch-top"><button class="ch-code" id="coopToggle" aria-expanded="false"><span class="dot"></span><b id="coopCodeTxt">…</b><small id="coopCount"></small></button><button class="icon-btn" id="coopInvite">Invita</button><button class="icon-btn" id="coopLeave">Esci</button></div><div class="ch-list"><button class="icon-btn ch-board" id="coopRank"></button><div id="coopList"></div></div>`;
     document.body.appendChild(hud);
     const narrow = matchMedia('(max-width: 640px)').matches;
     hud.classList.toggle('open', !narrow);
@@ -556,6 +598,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
       hud!.classList.toggle('open');
       $('coopToggle').setAttribute('aria-expanded', String(hud!.classList.contains('open')));
     };
+    $('coopRank').onclick = () => void openTeamBoard(team);
     $('coopInvite').onclick = () => void invite();
     $('coopLeave').onclick = () => {
       const b = $('coopLeave');
@@ -589,13 +632,15 @@ export function createCoop(ctx: CoopCtx, param: string) {
   let hudSig = '';
   function renderHud() {
     if (!hud) return;
-    const sig = JSON.stringify([conn, code, host, players.map((p) => [p.pid, p.nick, p.online, Math.round(p.kg * 10)]), Math.round(robotsKg * 100)]);
+    const sig = JSON.stringify([conn, code, host, team.rank, team.kg, players.map((p) => [p.pid, p.nick, p.online, Math.round(p.kg * 10)]), Math.round(robotsKg * 100)]);
     if (sig === hudSig) return;
     hudSig = sig;
     hud.dataset.conn = conn;
     $('coopCodeTxt').textContent = code || '…';
     const on = players.filter((p) => p.online).length;
     $('coopCount').textContent = conn === 'on' ? `${on}/${MAX_PLAYERS}` : conn === 'lost' ? 'riconnessione…' : conn === 'off' ? 'scollegato' : 'collego…';
+    $('coopRank').textContent = team.rank ? `#${team.rank} · ${fmtKg(team.kg)}` : `Squadra · ${fmtKg(team.kg)}`;
+    $('coopRank').title = 'Apri la classifica squadre';
     const list = $('coopList');
     list.innerHTML = '';
     const rows = [...players].sort((a, b) => Number(b.online) - Number(a.online) || b.kg - a.kg);
@@ -765,6 +810,14 @@ function injectCss() {
   document.head.appendChild(css);
 }
 const CSS = `
+.coop-board { width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; padding: 18px; border: 3px solid var(--line); border-radius: 14px; background: var(--paper); color: var(--line); font-family: var(--body); }
+.coop-board::backdrop { background: #182031b8; }
+.coop-board h2 { margin: 0; font-family: var(--head); }
+.coop-board ol { padding-left: 26px; }
+.coop-board li { padding: 5px 0; }
+.coop-board li span { overflow-wrap: anywhere; }
+.coop-board li b { margin-left: 10px; white-space: nowrap; }
+.coop-hud .ch-board { margin-bottom: 4px; }
 .coop-entry { display: grid; justify-items: center; gap: 1px; background: #3aa0ff !important; color: #fff; text-shadow: 0 2px 0 var(--line); font-size: 20px !important; padding: 8px 22px !important; }
 .coop-entry small { font-family: var(--body); font-size: 11.5px; font-weight: 900; text-shadow: none; opacity: .95; }
 .coop-modal { z-index: 16; }

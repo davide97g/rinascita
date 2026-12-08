@@ -139,6 +139,8 @@ export class Field {
   readonly zoneTierKg: Float64Array[] = ZONES.map(() => new Float64Array(7)); // kg raccolti per zona e forza
   readonly removed = new Uint8Array(Math.ceil(ITEMS / 8));
   total0 = 0;
+  readonly piles = new Map<number, number[]>();
+  private readonly piled = new Set<number>();
 
   constructor() {
     for (let c = 0; c < N * N; c++) {
@@ -197,6 +199,39 @@ export class Field {
     }
     for (let l = 0; l < NL * NL; l++) if (this.big[l] >= 0) this.account(this.item(BIG_BASE + l, it), 1);
     this.cellN.set(this.cellN0);
+    this.buildPiles();
+  }
+
+  /** Addomestica la distribuzione già esistente: gli ID e il peso restano quelli del salvataggio. */
+  private buildPiles() {
+    const it = {} as Item;
+    for (let zone = 0; zone < ZONES.length; zone++) {
+      const count = 5 + zone * 5;
+      const inner = zone === 0 ? 13 : ZONES[zone - 1].r;
+      const outer = ZONES[zone].r;
+      for (let i = 0; i < count; i++) {
+        const seed = zone * 100 + i;
+        const angle = (i + hash(seed, 81) * 0.65) * Math.PI * 2 / count;
+        const distance = inner + (outer - inner) * (0.25 + 0.5 * hash(seed, 82));
+        const x = Math.cos(angle) * distance, z = Math.sin(angle) * distance;
+        const radius = zone === 0 ? 5 + hash(seed, 83) * 4 : 9 + hash(seed, 83) * 9;
+        for (let dz = -radius; dz <= radius; dz += CELL) {
+          for (let dx = -radius; dx <= radius; dx += CELL) {
+            const c = cellOf(x + dx, z + dz);
+            if (c < 0 || this.cellZone[c] !== zone || this.piles.has(c)) continue;
+            const edge = Math.hypot(cellX(c) + CELL / 2 - x, cellZ(c) + CELL / 2 - z) / radius;
+            const layers = Math.min(this.cellCount[c], Math.ceil((1 - edge) * 11));
+            if (layers < 2) continue;
+            const ids = Array.from({ length: layers }, (_, i) => c * SLOTS + i);
+            const size = ids.map((id) => TRASH[this.item(id, it).kind].size);
+            // Alterna appoggi piccoli e ingombranti per lasciare sporgere i pezzi grossi.
+            ids.sort((a, b) => size[b % SLOTS] - size[a % SLOTS]);
+            this.piles.set(c, ids);
+            for (const id of ids) this.piled.add(id);
+          }
+        }
+      }
+    }
   }
 
   private account(it: Item, _: number) {
@@ -250,6 +285,10 @@ export class Field {
     out.z = cellZ(c) + hash(id, 2) * CELL;
     out.yaw = hash(id, 3) * Math.PI * 2;
     out.tilt = (hash(id, 12) - 0.5) * 0.5;
+    if (this.piled.has(id)) {
+      out.x = cellX(c) + CELL / 2 + (hash(c, 96) - 0.5) * 1.7 + (hash(id, 1) - 0.5) * 0.55;
+      out.z = cellZ(c) + CELL / 2 + (hash(c, 97) - 0.5) * 1.7 + (hash(id, 2) - 0.5) * 0.55;
+    }
     // nei cumuli più roba piccola, nelle radure qualche ingombrante isolato
     out.kind = pickKind(SMALL, zone, hash(id, 13));
     return out;

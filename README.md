@@ -38,6 +38,8 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - Zone con un carattere: discarica a colline di rifiuti grigio-brune, periferia con asfalto, capannoni, muri rotti e
   lampioni, valle col fiume, pianura a campi arati con casolari, balle di fieno e filari di pioppi, costa con spiaggia,
   onde e schiuma, ombrelloni e pontili. Lo scenario è fuso in una mesh per riquadro da 192 m, con collisioni.
+- Cumuli sovrapposti in tutte le zone: quando rimuovi un appoggio, i pezzi sopra scendono, rimbalzano e si assestano.
+  I cumuli usano gli stessi rifiuti dei salvataggi precedenti. Lo smog si dirada nei quartieri ripuliti.
 - Altri mondi (prestigio): pulito il 95% del mondo, nella scheda Mappa si parte per un mondo nuovo (Campagna → Città →
   Neve → Deserto → Campagna II…), con un'altra mappa, nomi e colori delle zone, scenario e pesi dei rifiuti. Si riparte
   con la pinza (crediti, attrezzi, potenziamenti, robot e bonus azzerati); restano personaggi, album, trofei, livelli.
@@ -68,7 +70,7 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - Gioca insieme (`src/coop.ts`, server `../../videogiochi/coop/trash-me.ts`): multiplayer cooperativo online, separato
   dal gioco da soli. Bottone "Gioca insieme" sul titolo → "Crea partita" o codice di 4 lettere + "Entra" (nick del
   portale `vg-player`); link da condividere `?coop=ABCD` (bottone Invita: Web Share sul telefono, altrimenti copia).
-  Max 6 giocatori. Ogni partita è nuova da zero nel mondo 1 (Bocchetta, minuzie, senza tutorial): il salvataggio da
+  Max 5 membri per squadra. Ogni partita è nuova da zero nel mondo 1 (Bocchetta, minuzie, senza tutorial): il salvataggio da
   soli non si legge né si scrive (niente localStorage, niente `/api/save`, niente foto prima/dopo); Esci ricarica
   il gioco da soli.
   - In comune (deciso dal server): il mondo (ogni raccolto sparisce per tutti, a pacchetti ogni ~100 ms; chi entra o
@@ -76,6 +78,9 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
     dal server con sì/no: nessuno spende crediti che non ci sono), robot e bonus. Giorno e notte seguono l'ora della
     stanza. Per ciascuno: cestino, attrezzi, potenziamenti, personaggio, stile (comprati dal salvadanaio); livelli,
     missioni, trofei restano sul dispositivo e non si salvano.
+  - Classifica squadre: un punteggio e un piazzamento per stanza, visibili a tutti i membri. Contano i kg scaricati,
+    prima di bonus e spese. Una squadra entra in classifica con almeno due membri e uno scarico. Il piazzamento
+    resta su SQLite anche dopo la chiusura della stanza. Chi esce conserva il posto e può rientrare.
   - Robot: li fa lavorare solo l'host (il primo collegato ancora presente, ⚙ nella lista); se esce passa al
     successivo. Gli altri li vedono girare e i loro raccolti arrivano dal server.
   - Gli altri si vedono: personaggio con cappello e vernice, attrezzo, nome sopra, posizione interpolata (10 al

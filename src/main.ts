@@ -12,7 +12,8 @@ import { fmtKg, fmtTime } from './format';
 import { getVolume, hasTracks, initAudio, isMuted, setDrive, setLife, setMood, setSuck, setVolume, sfx, toggleMute } from './audio';
 import { setNight } from './audio';
 import { createTerrain, groundY } from './terrain';
-import { createTrashView, itemMatrix } from './trashView';
+import { createTrashView } from './trashView';
+import { createSmog } from './smog';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
@@ -149,6 +150,8 @@ const arrived = arrivalFade(); // dopo un viaggio: il nome del mondo nuovo che s
 const field = new Field();
 const terrain = createTerrain(field);
 scene.add(terrain.group);
+const smog = createSmog(field, scene.fog as THREE.Fog, { top: SKY_TOP, horizon: SKY_HOR }, low);
+scene.add(smog.mesh);
 scene.add(createScenery()); // lampioni, casolari, palazzi, pini… del tema (src/scenery.ts)
 const view = createTrashView(field, low);
 scene.add(view.root);
@@ -466,12 +469,13 @@ function drawFlyers() {
 const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
 function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number, toolTier = 6) {
   const t = TRASH[it.kind];
+  view.matrix(it, _m4);
   // multiplayer: il raccolto va anche agli altri (tranne quelli arrivati da loro)
   if (!(coop ? coop.removeAs(by === 'me' ? 'p' : by === 'net' ? '' : 'r', it) : field.remove(it.id, it))) return;
   view.hide(it.id);
   if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
   const m = getMesh(it.kind);
-  itemMatrix(it, _m4).decompose(m.position, m.quaternion, m.scale);
+  _m4.decompose(m.position, m.quaternion, m.scale);
   const d = m.position.distanceTo(to());
   // ogni pezzo fa un po' di resistenza prima di staccarsi: poca se l'attrezzo è molto più forte
   const easy = toolTier - t.tier >= 2 ? 0.35 : 1;
@@ -2292,6 +2296,9 @@ function frame(t: number) {
   nature.update(P.x, P.z, now);
   terrain.uniforms.uTime.value = now;
   dn.update(dt, coop ? coop.playTime() : s.play, P.x, P.z, cleanAt, now); // giorno-notte (in multiplayer l'ora della stanza)
+  const haze = smog.update(P.x, P.z, dt, now, dn.state.night);
+  sun.intensity *= 1 - haze * 0.32;
+  renderer.toneMappingExposure *= 1 - haze * 0.13;
   setNight(dn.state.night); // grilli e gufo
   setMood(dn.state.night > 0.5 ? 'notte' : 'tema'); // brani Suno (se ci sono): di notte il suo
   mark('nature');
