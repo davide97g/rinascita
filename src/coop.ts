@@ -52,7 +52,7 @@ export function mountCoopEntry() {
   const tb = document.createElement('button');
   tb.className = 'title-action';
   tb.id = 'coopTitleBtn';
-  tb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 2 4v2"/></svg><span><strong>Gioca insieme</strong><small>Online, fino a 5</small></span>`;
+  tb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 2 4v2"/></svg><span><strong>Gioca insieme</strong><small>Online, fino a 20</small></span>`;
   ($('dlyTitleBtn') || $('play'))?.insertAdjacentElement('afterend', tb);
   const card = document.createElement('div');
   card.className = 'modal coop-modal';
@@ -63,7 +63,7 @@ export function mountCoopEntry() {
   card.hidden = true;
   card.innerHTML = `<div class="card">
     <h2 id="coopHeading">Gioca insieme</h2>
-    <p>Create una squadra fino a 5. Pulite lo stesso mondo, condividete crediti e punteggio.</p>
+    <p>Create una squadra fino a 20. Pulite lo stesso mondo, condividete crediti e punteggio.</p>
     <label class="coop-lbl">Il tuo nome<input id="coopNick" maxlength="16" placeholder="nickname" autocomplete="nickname" /></label>
     <button class="big-btn" id="coopCreate">Crea partita</button>
     <div class="coop-or">oppure entra con il codice di un amico</div>
