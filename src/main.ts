@@ -42,7 +42,11 @@ import { createBeforeAfter } from './beforeAfter';
 import { createShare } from './share';
 import { createTutorial } from './tutorial';
 import { camAim, createSurprises } from './events'; // eventi a sorpresa e boss di zona
-import { PRESTIGE_AT, activeWorld, applyWorld, collide, prestigeMult, travelState, worldName } from './worlds';
+import { PRESTIGE_AT, activePlace, hereName, italyNext, nextName, activeWorld, applyPlace, applyWorld, collide, placeBuildings, prestigeMult, travelState, worldName } from './worlds';
+import { fetchPlace, luogoParam, placeParam } from './real/client';
+import { createBuildings } from './real/buildings';
+import { pickPlace } from './real/picker';
+import { placeId, type PlaceData } from './real/place';
 import { applySky, createScenery } from './scenery';
 import { arrivalFade, renderWorlds, travelFade } from './worldsUi';
 // stile dei personaggi (cappelli, vernici, scie) e robot che crescono di livello
@@ -160,6 +164,19 @@ resize();
 // ---------- mondo ----------
 // mondo attivo (prestigio, src/worlds.ts): va scelto prima di generare il campo. ?world=N per i test
 applyWorld(COOP ? coopWorld() : q.has('world') ? Number(q.get('world')) : q.has('reset') ? 0 : (G.loadLocal()?.world ?? 0));
+// luogo vero d'Italia (src/real): ?luogo=lat,lon,nome o quello del salvataggio. Il pacchetto arriva dal server
+// prima di generare il campo; se non arriva si resta sul titolo con l'errore (boot lo dice)
+const placeWant: G.RealPlace | null = luogoParam() ?? (COOP || q.has('reset') ? null : G.loadLocal()?.place ?? null);
+let placeData: PlaceData | null = null;
+if (placeWant) {
+  $('loading').textContent = `Preparo ${placeWant.name}: strade, case, fiumi…`;
+  try {
+    placeData = await fetchPlace(placeWant);
+    applyPlace(placeData);
+  } catch (e) {
+    console.error('luogo', e);
+  }
+}
 applySky(SKY_TOP, SKY_HOR, scene.fog as THREE.Fog, hemi);
 const arrived = arrivalFade(); // dopo un viaggio: il nome del mondo nuovo che sfuma
 const field = new Field();
@@ -172,6 +189,7 @@ scene.add(backdrop.mesh);
 const motes = createMotes(low);
 scene.add(motes.points);
 scene.add(createScenery()); // lampioni, casolari, palazzi, pini… del tema (src/scenery.ts)
+if (activePlace()) scene.add(createBuildings(placeBuildings(), groundY)); // luogo vero: gli edifici di OpenStreetMap
 const view = createTrashView(field, low);
 scene.add(view.root);
 const nature = createNature(field, low);
@@ -483,7 +501,7 @@ function remoteCrane(pid: string, nick: string, m: { c: number; y: number; r: nu
 
 // ---------- esplorazione ----------
 /** In coop lo stato del gioco non si salva: l'esplorazione va in localStorage per stanza. */
-const exploreKey = () => `trashme-explore-${coop?.code}${activeWorld() ? '-' + activeWorld() : ''}`;
+const exploreKey = () => `trashme-explore-${coop?.code}${activeWorld() ? '-' + activeWorld() : ''}${activePlace() ? '-' + activePlace()!.id : ''}`;
 function exploreCoopLoad() {
   try {
     const raw = localStorage.getItem(exploreKey());
@@ -2647,10 +2665,10 @@ function renderShopPane(force: boolean) {
     if (coop) {
       const c = coop;
       note(`Partita insieme ${c.code}: niente «Ricomincia», il salvataggio da soli resta com’è.`);
-      return renderWorlds(pane, { world: activeWorld(), pct: field.cleanedKg() / field.total0, onTravel: () => c.travel(), onReplay: replay, team: { can: c.canTravel } });
+      return renderWorlds(pane, { world: activeWorld(), pct: field.cleanedKg() / field.total0, onTravel: () => void coopTravel(), onReplay: replay, team: { can: c.canTravel }, italia: { here: activePlace()?.name ?? null, done: c.done.length } });
     }
     note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
-    renderWorlds(pane, { world: s.world, pct: field.cleanedKg() / field.total0, onTravel: () => void travel(), onReplay: replay }); // prestigio
+    renderWorlds(pane, { world: s.world, pct: field.cleanedKg() / field.total0, onTravel: () => void travel(), onReplay: replay, italia: { here: activePlace()?.name ?? null, done: (s.italia || []).length } }); // prestigio
     if (s.total >= 50) {
       note(`Nel mondo vero, finora: ${comparisons(s.total / 1000).slice(0, 2).map((c) => c.charAt(0).toLowerCase() + c.slice(1)).join(', o ')}.`);
       for (const c of cmpList().slice().reverse()) {
@@ -2903,7 +2921,7 @@ async function catchUp(seconds: number, fromServer: boolean) {
 
 // ---------- prestigio: nuovo mondo (src/worlds.ts, src/worldsUi.ts) ----------
 let worldOffered = false; // una volta per sessione (e una sola volta per mondo: poi resta "Rivedi il finale" nella Mappa)
-const finaleKey = () => `trashme-finale-${coop ? coop.code : 'solo'}-${activeWorld()}`;
+const finaleKey = () => `trashme-finale-${coop ? coop.code : 'solo'}-${activeWorld()}${activePlace() ? '-' + activePlace()!.id : ''}`;
 function checkWorld() {
   if (worldOffered || finale.on || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
   if (coop && !coop.code) return;
@@ -2930,7 +2948,7 @@ function startFinale() {
   buzz([40, 60, 40, 60, 120], 0);
   $('banner').hidden = true; // niente altri titoli sopra il suo: quelli in coda aspettano
   centerBusy = performance.now() + 4800;
-  finaleTitle(worldName(activeWorld()), !!coop);
+  finaleTitle(hereName(), !!coop);
 }
 function finaleStep(dt: number) {
   fireworks.update(dt);
@@ -2967,9 +2985,10 @@ function showFinaleCard() {
     ['livello di Bidino', `${s.fun.level} · ${F.title(s.fun.level)}`],
   ];
   if (ex) stats.push(['luoghi e casse', `${ex.places.length}/${explore.places.length} · ${ex.chests.length}/${explore.chests.length}`]);
-  const next = worldName(w + 1), bonus = `×${prestigeMult(w + 1).toLocaleString('it-IT', { maximumFractionDigits: 2 })}`;
+  const next = nextName(w), bonus = `×${prestigeMult(w + 1).toLocaleString('it-IT', { maximumFractionDigits: 2 })}`;
+  const toItaly = italyNext(w);
   finaleCard({
-    world: worldName(w),
+    world: hereName(),
     pct: field.cleanedKg() / field.total0,
     next, nextBonus: bonus,
     time: st ? (Date.now() - st.since) / 1000 : s.play,
@@ -2979,9 +2998,9 @@ function showFinaleCard() {
     team: st?.players,
     robots: st?.robots,
     travel: !coop
-      ? { label: `Parti per ${next}`, sure: 'Sicuro? Tocca di nuovo', go: () => void travel() }
+      ? { label: toItaly ? 'Scegli un posto in Italia' : `Parti per ${next}`, sure: toItaly ? 'Apri la mappa d’Italia' : 'Sicuro? Tocca di nuovo', go: () => void travel() }
       : coop.canTravel
-        ? { label: `Tutti in ${next}`, sure: 'Sicuri? Parte tutta la squadra', go: () => coop!.travel() }
+        ? { label: toItaly ? 'Scegli un posto in Italia' : `Tutti in ${next}`, sure: toItaly ? 'Apri la mappa d’Italia' : 'Sicuri? Parte tutta la squadra', go: () => void coopTravel() }
         : { off: 'Il viaggio di squadra arriva col prossimo aggiornamento del server.' },
     onClose: () => {
       finale.on = false;
@@ -2989,19 +3008,36 @@ function showFinaleCard() {
     },
   });
 }
+/** Partita insieme: il prossimo mondo per tutta la squadra (in Italia si sceglie il posto sulla mappa). */
+async function coopTravel() {
+  if (!coop) return;
+  if (!italyNext(activeWorld())) return coop.travel();
+  const here = activePlace() ? s.place ?? null : null;
+  const dest = await pickPlace({ done: [...coop.done, ...(here ? [here] : [])], here, title: 'Dove va la squadra?', cancel: 'Restiamo qui' });
+  if (dest) coop.travel(dest);
+}
 async function travel() {
   if (traveling) return;
+  // dopo i mondi a tema: la mappa d'Italia, si sceglie il posto vero (src/real/picker.ts)
+  let dest: G.RealPlace | null = null;
+  if (italyNext(s.world)) {
+    const done = [...(s.italia || []), ...(s.place ? [s.place] : [])];
+    dest = await pickPlace({ done, here: s.place, title: s.place ? 'Dove si va adesso?' : 'Italia', cancel: 'Resto qui' });
+    if (!dest) return;
+  }
   traveling = true;
   started = false;
   const next = travelState(s, G.fresh());
   next.saved = Date.now();
   next.fun.milestones = {}; // le zone nuove festeggiano di nuovo i loro 10%
-  await travelFade(next.world);
+  if (s.place) next.italia = [...(s.italia || []).filter((p) => p.name !== s.place!.name || p.lat !== s.place!.lat), s.place];
+  next.place = dest ?? undefined;
+  await travelFade(next.world, dest ? 'Un posto vero d’Italia: strade, case e fiumi come sono davvero.' : undefined, dest?.name);
   await ba.wipe(); // foto prima/dopo: quelle del mondo vecchio non valgono più
   G.saveLocal(next);
   await push(JSON.stringify(next), 0);
   const u = new URL(location.href);
-  for (const k of ['reset', 'world', 'clean', 'at', 'give', 'tool', 'bots', 'away', 'lv']) u.searchParams.delete(k);
+  for (const k of ['reset', 'world', 'clean', 'at', 'give', 'tool', 'bots', 'away', 'lv', 'luogo']) u.searchParams.delete(k);
   location.replace(u.toString());
 }
 
@@ -3330,6 +3366,12 @@ explore = createExplore({
 // ---------- avvio ----------
 async function boot() {
   let away = 0, fromServer = false;
+  if (placeWant && !placeData) {
+    // il posto vero non è arrivato: niente partita in un mondo sbagliato
+    $('title').dataset.phase = 'error';
+    $('loading').textContent = `Non riesco a preparare ${placeWant.name} adesso. Riprova tra poco.`;
+    return;
+  }
   if (coop) {
     // multiplayer: partita nuova da zero (mondo 1, senza tutorial); il mondo e gli acquisti li dà il server
     s.tut = G.TUT_DONE;
@@ -3346,6 +3388,7 @@ async function boot() {
     if (f) field.decode(f);
     s.pos = [(Math.random() - 0.5) * 4, 7.5 + Math.random() * 2, 0]; // non tutti nello stesso punto
     s.world = activeWorld(); // il mondo della stanza: bonus prestigio su crediti e robot
+    s.place = placeWant ?? undefined;
   } else {
   $('loading').textContent = 'Cerco il tuo salvataggio…';
   const local = G.loadLocal();
@@ -3376,9 +3419,10 @@ async function boot() {
   G.migrate(s);
   if (q.has('notut')) s.tut = G.TUT_DONE; // test: senza tutorial
   // mondo: ?world=N lo forza (test); se il salvataggio scelto è di un altro mondo si ricarica in quello
-  if (q.has('world')) {
-    if (s.world !== activeWorld()) Object.assign(s, { world: activeWorld(), field: '' });
-  } else if ((s.world || 0) !== activeWorld()) {
+  const samePlace = (s.place ? placeId(s.place.lat, s.place.lon) : '') === (activePlace()?.id ?? '');
+  if (q.has('world') || q.has('luogo')) {
+    if (s.world !== activeWorld() || !samePlace) Object.assign(s, { world: activeWorld(), field: '', place: placeWant ?? undefined, explore: undefined });
+  } else if ((s.world || 0) !== activeWorld() || !samePlace) {
     G.saveLocal(s);
     location.reload();
     return;

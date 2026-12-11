@@ -57,11 +57,35 @@ function thumb(n: number) {
   return u;
 }
 
+/** Miniatura dell'Italia: tricolore sfumato con lo Stivale stilizzato. */
+let itThumb = '';
+function italyThumb() {
+  if (itThumb) return itThumb;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1b4f72';
+  g.fillRect(0, 0, 64, 64);
+  const gr = g.createLinearGradient(8, 0, 56, 0);
+  gr.addColorStop(0, '#2e9e4f');
+  gr.addColorStop(0.5, '#f4f1e8');
+  gr.addColorStop(1, '#d43d36');
+  g.fillStyle = gr;
+  g.beginPath();
+  // lo Stivale, a grandi linee
+  for (const [x, y] of [[14, 6], [34, 4], [40, 12], [36, 18], [44, 30], [54, 38], [58, 46], [52, 50], [46, 44], [48, 56], [42, 60], [38, 50], [30, 40], [22, 28], [16, 20]]) g.lineTo(x, y);
+  g.fill();
+  g.beginPath();
+  g.ellipse(24, 52, 5, 7, 0, 0, Math.PI * 2); // Sardegna
+  g.ellipse(46, 61, 6, 3, 0, 0, Math.PI * 2); // Sicilia
+  g.fill();
+  return (itThumb = c.toDataURL());
+}
 const pctTxt = (x: number) => `${Math.floor(x * 1000) / 10}%`.replace('.', ',');
 const mult = (n: number) => `×${prestigeMult(n).toLocaleString('it-IT', { maximumFractionDigits: 2 })}`;
 
 /** Sezione "Mondi" nella scheda Mappa: mondi puliti, quello attuale col bottone per partire, i prossimi. */
-export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number; onTravel: () => void; onReplay?: () => void; team?: { can: boolean } }) {
+export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number; onTravel: () => void; onReplay?: () => void; team?: { can: boolean }; italia?: { here: string | null; done: number } }) {
   style();
   const h = document.createElement('div');
   h.className = 'worlds-h';
@@ -73,21 +97,35 @@ export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number;
     ? `Pulite il ${Math.round(PRESTIGE_AT * 100)}% del mondo e partite tutti insieme per uno nuovo, con un'altra mappa e lo stesso codice. Si riparte con la bocchetta, senza crediti, robot e bonus, ma ogni mondo pulito dà +${Math.round(PRESTIGE_STEP * 100)}% di crediti e di velocità dei robot. Restano personaggi e stile.`
     : `Pulisci il ${Math.round(PRESTIGE_AT * 100)}% del mondo e parti per uno nuovo, con un'altra mappa. Si riparte con la bocchetta, senza crediti, robot e bonus, ma ogni mondo pulito dà +${Math.round(PRESTIGE_STEP * 100)}% di crediti e di velocità dei robot per sempre. Restano personaggi, album, trofei e livelli.`;
   pane.appendChild(note);
-  const last = Math.max(o.world + 1, THEMES.length - 1);
+  // i mondi a tema, poi l'Italia vera (una riga sola: ci si resta, un posto dopo l'altro)
+  const last = THEMES.length;
   for (let n = 0; n <= last; n++) {
     const r = document.createElement('div');
-    const here = n === o.world, done = n < o.world, next = n === o.world + 1;
+    const it = n === THEMES.length;
+    const here = it ? o.world >= THEMES.length : n === o.world, done = !it && n < o.world, next = it ? o.world === THEMES.length - 1 : n === o.world + 1;
     r.className = 'row world' + (here ? ' here' : '') + (n > o.world + 1 ? ' locked' : '');
     r.innerHTML = `<div class="pic"></div><div><h3><span class="t"></span><span class="n"></span></h3><p></p><div class="st"></div></div><button class="buy"></button>`;
-    (r.querySelector('.pic') as HTMLElement).style.backgroundImage = `url(${thumb(n)})`;
-    (r.querySelector('.t') as HTMLElement).textContent = `${n + 1}. ${n > o.world + 1 ? '???' : worldName(n)}`;
-    (r.querySelector('.n') as HTMLElement).textContent = done ? 'pulito' : here ? 'sei qui' : '';
-    (r.querySelector('p') as HTMLElement).textContent = n > o.world + 1 ? 'Un mondo ancora da scoprire.' : themeOf(n).blurb;
-    (r.querySelector('.st') as HTMLElement).textContent = here ? `Pulito ${pctTxt(o.pct)} · bonus ${mult(n)}` : `Bonus crediti e robot ${mult(n)}`;
+    (r.querySelector('.pic') as HTMLElement).style.backgroundImage = `url(${it ? italyThumb() : thumb(n)})`;
+    if (it) {
+      r.classList.toggle('locked', !here && !next);
+      if (here || next) r.classList.add('italia');
+      (r.querySelector('.t') as HTMLElement).textContent = `${n + 1}. ${here || next ? 'Italia' : '???'}`;
+      (r.querySelector('.n') as HTMLElement).textContent = here ? 'sei qui' : '';
+      (r.querySelector('p') as HTMLElement).textContent = here
+        ? `Sei a ${o.italia?.here ?? '?'}. Posti puliti: ${o.italia?.done ?? 0}. Ognuno sblocca quelli vicini.`
+        : next ? 'Il mondo vero: scegli un posto d’Italia, con le sue strade, case e fiumi, e puliscilo.' : 'Dopo tutti i mondi, qualcosa di vero.';
+      (r.querySelector('.st') as HTMLElement).textContent = here ? `Pulito ${pctTxt(o.pct)} · bonus ${mult(o.world)}` : 'Tutta l’Italia, un posto alla volta';
+    } else {
+      (r.querySelector('.t') as HTMLElement).textContent = `${n + 1}. ${n > o.world + 1 ? '???' : worldName(n)}`;
+      (r.querySelector('.n') as HTMLElement).textContent = done ? 'pulito' : here ? 'sei qui' : '';
+      (r.querySelector('p') as HTMLElement).textContent = n > o.world + 1 ? 'Un mondo ancora da scoprire.' : themeOf(n).blurb;
+      (r.querySelector('.st') as HTMLElement).textContent = here ? `Pulito ${pctTxt(o.pct)} · bonus ${mult(n)}` : `Bonus crediti e robot ${mult(n)}`;
+    }
     const b = r.querySelector('.buy') as HTMLButtonElement;
     if (here) {
       const ready = o.pct >= PRESTIGE_AT && (!o.team || o.team.can);
-      b.textContent = !ready ? `${pctTxt(o.pct)} / ${Math.round(PRESTIGE_AT * 100)}%` : o.team ? 'Partiamo tutti' : 'Nuovo mondo';
+      const toIt = o.world + 1 >= THEMES.length;
+      b.textContent = !ready ? `${pctTxt(o.pct)} / ${Math.round(PRESTIGE_AT * 100)}%` : toIt ? 'Mappa d’Italia' : o.team ? 'Partiamo tutti' : 'Nuovo mondo';
       b.disabled = !ready;
       b.onclick = () => {
         if (b.dataset.sure) o.onTravel();
@@ -123,26 +161,30 @@ function overlay(title: string, sub: string) {
   return el;
 }
 /** Dissolvenza verso il viaggio: si scurisce, poi si ricarica (la pagina riparte nel mondo nuovo). */
-export async function travelFade(n: number, sub?: string) {
-  const el = overlay(`In viaggio verso ${worldName(n)}…`, sub || `Mondo ${n + 1} · bonus ${mult(n)}`);
+export async function travelFade(n: number, sub?: string, name?: string) {
+  const el = overlay(`In viaggio verso ${name || worldName(n)}…`, sub || `Mondo ${n + 1} · bonus ${mult(n)}`);
   requestAnimationFrame(() => el.classList.add('on'));
   try {
-    sessionStorage.setItem(ARRIVE, String(n));
+    sessionStorage.setItem(ARRIVE, JSON.stringify({ n, name: name || '' }));
   } catch {}
   await new Promise((r) => setTimeout(r, 1300));
 }
 /** All'avvio dopo un viaggio: il nome del mondo nuovo che sfuma via quando il mondo è pronto. */
 export function arrivalFade(): ((delay?: number) => void) | null {
-  let n: number;
+  let n: number, name = '';
   try {
     const v = sessionStorage.getItem(ARRIVE);
     if (v === null) return null;
     sessionStorage.removeItem(ARRIVE);
-    n = Number(v);
+    const d = v.startsWith('{') ? JSON.parse(v) : { n: Number(v) };
+    n = Number(d.n) || 0;
+    name = String(d.name || '');
   } catch {
     return null;
   }
-  const el = overlay(`Benvenuto: ${worldName(n)}`, `${themeOf(n).blurb} Bonus ${mult(n)} su crediti e robot.`);
+  const el = name
+    ? overlay(`Benvenuto a ${name}`, `Le sue strade vere, sotto montagne di rifiuti inventati. Bonus ${mult(n)} su crediti e robot.`)
+    : overlay(`Benvenuto: ${worldName(n)}`, `${themeOf(n).blurb} Bonus ${mult(n)} su crediti e robot.`);
   el.classList.add('on');
   return (delay = 1600) =>
     setTimeout(() => {

@@ -8,7 +8,9 @@
     "check": "tsc --noEmit",
     "sim": "bun tools/sim.ts",
     "prep": "bun tools/prep.ts",
-    "zip": "bun run build && cd dist && rm -f ../trash-me.zip && zip -qr ../trash-me.zip ."
+    "zip": "bun run build && cd dist && rm -f ../trash-me.zip && zip -qr ../trash-me.zip .",
+    "luoghi": "bun build src/real/serve.ts --target=bun --outfile ../../videogiochi/coop/luoghi.js",
+    "bake": "bun tools/real-bake.ts"
   },
   "dependencies": {
     "cannon-es": "0.20.0",

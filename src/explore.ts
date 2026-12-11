@@ -3,7 +3,8 @@
 // Posizioni deterministiche per mondo (hash usa world.salt). Lo stato sta in State.explore.
 import * as THREE from 'three';
 import { STATIONS, ZONES } from './data';
-import { HALF, WORLD, hash, zoneAt, type Field, type Item } from './field';
+import { HALF, WORLD, cellOf, hash, world, zoneAt, type Field, type Item } from './field';
+import { activePlace } from './worlds';
 import { groundY } from './terrain';
 
 export type ExploreState = { places: number[]; chests: number[]; fog: string };
@@ -31,16 +32,40 @@ export type Chest = { i: number; zone: number; x: number; z: number; place: numb
 
 function spotOk(x: number, z: number, zone: number, taken: { x: number; z: number }[], gap: number, stGap: number) {
   if (zoneAt(x, z) !== zone || Math.hypot(x, z) > 735) return false;
+  if (world.real && world.mask?.[cellOf(x, z)]) return false; // luogo vero: non dentro un palazzo o nel fiume
   for (const st of STATIONS) if (Math.hypot(st.x - x, st.z - z) < stGap) return false;
   for (const t of taken) if (Math.hypot(t.x - x, t.z - z) < gap) return false;
   return true;
 }
+/** La cella libera (niente edifici né acqua) più vicina a (x, z), entro 30 m. */
+function freeNear(x: number, z: number): [number, number] | null {
+  for (let r = 0; r <= 30; r += 2)
+    for (let k = 0; k < Math.max(1, Math.round(r * 1.6)); k++) {
+      const a = (k / Math.max(1, Math.round(r * 1.6))) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (!world.mask?.[cellOf(px, pz)]) return [px, pz];
+    }
+  return null;
+}
 /** Luoghi e casse di questo mondo (chiamare dopo aver scelto il mondo: dipende da world.salt). */
 export function layout(): { places: Place[]; chests: Chest[] } {
   const places: Place[] = [], chests: Chest[] = [];
+  const real = activePlace();
   for (let zone = 1; zone < ZONES.length; zone++) {
     const r0 = ZONES[zone - 1].r, r1 = ZONES[zone].r;
+    if (real) {
+      // luogo vero: i posti coi nomi veri (monumenti, chiese, parchi, piazze), spostati sulla cella libera più vicina
+      let got = 0;
+      for (const sp of real.spots) {
+        if (sp.zone !== zone || got >= 3) continue;
+        const at = freeNear(sp.x, sp.z);
+        if (!at || !spotOk(at[0], at[1], zone, places, 70, 30)) continue;
+        places.push({ i: places.length, zone, name: sp.name, x: at[0], z: at[1] });
+        got++;
+      }
+      if (got >= 3) continue;
+    }
     NAMES[zone].forEach((name, k) => {
+      if (real && places.filter((p) => p.zone === zone).length >= 3) return;
       for (let t = 0; t < 40; t++) {
         const a = ((k + 0.2 + hash(zone * 31 + k, 700 + t) * 0.6) / NAMES[zone].length) * Math.PI * 2 + zone * 1.1;
         const r = r0 + 22 + hash(zone * 31 + k, 800 + t) * (r1 - r0 - 44);

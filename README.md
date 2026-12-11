@@ -154,6 +154,25 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
     tiene il server per id segreto); il cestino e i livelli ripartono. La stanza vive nella memoria del server e
     sparisce 6 ore dopo che è uscito l'ultimo.
 
+- Italia (`src/real/`): dopo i quattro mondi a tema (Campagna, Città, Neve, Deserto) si viaggia in posti veri.
+  Il finale del Deserto e la scheda Mappa aprono la mappa d'Italia (`src/real/picker.ts`: ~16.000 città, paesi e
+  frazioni da `art/italia/luoghi.json`, ricerca per nome). Il primo posto è libero; dopo, un posto pulito sblocca
+  quelli entro 25 km. Il posto diventa il livello: 1,5 km attorno al centro con strade, piazze, fiumi, parchi, mare,
+  rilievo e gli edifici di OpenStreetMap con l'altezza vera (`src/real/buildings.ts`, muri con finestre e persiane
+  disegnate nello shader, tetti in coppi), zone con i nomi delle piazze e dei quartieri, luoghi da esplorare dai
+  monumenti, chiese e parchi del posto. Gli edifici bloccano il passo, tranne attorno al rifugio e alle isole
+  ecologiche. Oltre 700 m il posto finisce in mare.
+  - Il pacchetto del posto lo prepara il server (`GET /coop/luogo?lat&lon&name`, `src/real/serve.ts` buildato in
+    `../../videogiochi/coop/luoghi.js` con `bun run luoghi`): legge le tile vettoriali OpenMapTiles di tutta Italia
+    (`italy.pmtiles`, 1,6 GB, quello del mini PC in `~/atlante/tiles/`) e il rilievo Terrarium di AWS, ~0,8 s la
+    prima volta e poi in cache su disco (`v1-<lat>_<lon>.json.gz`, ~100-300 KB). Si accende con
+    `LUOGHI_PMTILES=/percorso/italy.pmtiles` (e `LUOGHI_CACHE`), altrimenti risponde 404.
+  - Da soli il posto sta nel salvataggio (`place`, più `italia` coi posti già puliti); in partita insieme la stanza
+    tiene `place` e `done`, il viaggio porta il posto scelto a tutti (`?luogo=lat,lon,nome` nel link).
+  - `bun run bake lat lon [nome]` prepara un posto da riga di comando (`tools/out/`, con un PNG delle classi);
+    `bun tools/real-places.ts 12` rifà l'elenco dei posti dalle tile.
+  - Mappe © OpenStreetMap contributors, OpenMapTiles; rilievo Terrarium (Mapzen, AWS Open Data).
+
 ## Comandi
 
 - `bun run dev` — build + http://localhost:5297 (il salvataggio online usa `bun ../../videogiochi/scores/server.ts` su :8790,
@@ -171,7 +190,8 @@ Parametri per i test: `?play` salta il titolo, `?bot` autopilota, `?notut` senza
 `?tool=kercher`, `?clean=2` (pulisce le prime zone), `?bots=rumba:3,camion:1`, `?away=3600` (finge un'ora via),
 `?at=x,z`, `?touch` pad del telefono, `?daily` dritti nella Sfida del giorno (`?daily=2026-12-01` un altro giorno,
 `?dailysec=20` partita corta che non va in classifica, `?daily&bot` autopilota), `?api=8799` server dei punteggi su un'altra porta (solo in locale), `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
-`?at=x,z`, `?world=N` (mondo N, 0 = Campagna), `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
+`?at=x,z`, `?world=N` (mondo N, 0 = Campagna), `?luogo=45.5481,11.5466,Vicenza` (un posto vero; in locale chiede
+il pacchetto al server coop su `?coopport`), `?touch` pad del telefono, `?low`, `?gold` rifiuto d'oro dopo 2 s, `?perf` ms per sezione, draw call,
 triangoli, frame lunghi e qualità (`?perf=gpu` aspetta anche la GPU: ~7-8 ms sono attesa fissa, a scena vuota).
 Giorno-notte e foto: `?time=0..1` blocca l'ora (0 alba, 0.33 mezzogiorno, 0.62 ora dorata, 0.68 tramonto,
 0.73 crepuscolo, 0.85 notte, 0.96 prima dell'alba), `?day=60` giorno di 60 s, `?reshoot` rifà le foto "prima".

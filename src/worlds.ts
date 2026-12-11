@@ -4,8 +4,10 @@
 // Mondo n: tema THEMES[n % 4], seme (salt) diverso per ogni n (0 = il mondo di sempre, salvataggi vecchi validi).
 import { STATIONS, TRASH, ZONES } from './data';
 import { CELL, HALF, N, cellOf, fbm, hash, heightAt, world, zoneDist } from './field';
+import { C as RC, P_N, fromB64, rleDecode, type PlaceData } from './real/place';
+import { insideBld, parseBuildings, type Bld } from './real/bld';
 
-export type ThemeId = 'campagna' | 'citta' | 'neve' | 'deserto';
+export type ThemeId = 'campagna' | 'citta' | 'neve' | 'deserto' | 'italia';
 type C3 = [number, number, number]; // colore lineare (come le costanti nello shader del terreno)
 
 export type Theme = {
@@ -98,6 +100,104 @@ export const THEMES: Theme[] = [
   },
 ];
 
+/** I luoghi veri d'Italia (src/real): colori da città italiana, rifiuti da città. Non sta nel giro dei temi. */
+export const ITALIA: Theme = {
+  id: 'italia', name: 'Italia', blurb: 'Un posto vero, con le sue strade e le sue piazze.',
+  zones: ZONES.map((z) => ({ name: z.name, blurb: z.blurb })),
+  sky: [0x4f9fe0, 0xdce9f2], hemi: [0xd8e8f8, 0x857a6a],
+  grass: [[0.2, 0.48, 0.12], [0.34, 0.62, 0.17], [0.55, 0.64, 0.24]],
+  soil: [[0.33, 0.3, 0.26], [0.3, 0.28, 0.25], [0.32, 0.3, 0.27], [0.31, 0.28, 0.24], [0.34, 0.3, 0.25], [0.36, 0.32, 0.26]],
+  pave: [0.13, 0.13, 0.14], sand: [0.6, 0.55, 0.47], rows: [[0.42, 0.3, 0.18], [0.58, 0.54, 0.24]],
+  water: [[0.06, 0.24, 0.3], [0.15, 0.4, 0.42]], sea: [[0.1, 0.38, 0.55], [0.22, 0.6, 0.7]],
+  ice: false, snow: false, tufts: 0.8, trees: { fir: 0.2, cypress: 1, willow: 0.6 },
+  kinds: { auto: 2, furgone: 1.6, autobus: 2, cabina: 1.5, cassonetto: 2.5, vespina: 2.5, monopattino: 2, bici: 2, cono: 2, carrello: 1.5, insegna: 1.5, trattore: 0.3, barca: 0.3, vagone: 0.3, escavatore: 0.6 },
+};
+let place: PlaceData | null = null;
+/** Il luogo vero attivo (null nei mondi a tema). */
+export const activePlace = () => place;
+// densità dei rifiuti per classe di suolo
+const REAL_MUL: Record<number, number> = {
+  [RC.ground]: 0.75, [RC.road]: 1.05, [RC.path]: 0.9, [RC.square]: 1.15, [RC.water]: 0, [RC.sea]: 0, [RC.building]: 0,
+  [RC.park]: 0.8, [RC.wood]: 0.55, [RC.farm]: 0.5, [RC.sand]: 0.8, [RC.rail]: 0.7, [RC.paved]: 1, [RC.town]: 0.95,
+};
+/**
+ * Dopo applyWorld(n): il mondo n diventa un luogo vero (src/real). Altezze, suolo, zone coi nomi del posto,
+ * celle bloccate dagli edifici (tranne attorno al rifugio e alle isole ecologiche, dove si demolisce).
+ */
+export function applyPlace(p: PlaceData) {
+  place = p;
+  T = ITALIA;
+  let salt = 0;
+  for (const ch of p.id) salt = (Math.imul(salt, 31) + ch.charCodeAt(0)) | 0;
+  world.salt = salt || 1;
+  world.shape = null;
+  const cls = rleDecode(fromB64(p.cls), P_N * P_N);
+  // rifugio e isole ecologiche: piazzale libero. Gli edifici che ci toccano (o fuori dall'isola) non si
+  // costruiscono e le loro celle tornano piazzale
+  buildings = [];
+  for (const b of parseBuildings(p)) {
+    let out = Math.hypot(b.cx, b.cz) > 725;
+    for (const r of b.rings) for (let i = 0; !out && i < r.length; i += 2) if (keepOut(r[i], r[i + 1], 3)) out = true;
+    if (!out) {
+      buildings.push(b);
+      continue;
+    }
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < b.rings[0].length; i += 2) (x0 = Math.min(x0, b.rings[0][i])), (x1 = Math.max(x1, b.rings[0][i])), (z0 = Math.min(z0, b.rings[0][i + 1])), (z1 = Math.max(z1, b.rings[0][i + 1]));
+    for (let j = Math.max(0, Math.floor((z0 + HALF) / CELL)); j <= Math.min(N - 1, Math.floor((z1 + HALF) / CELL)); j++)
+      for (let i = Math.max(0, Math.floor((x0 + HALF) / CELL)); i <= Math.min(N - 1, Math.floor((x1 + HALF) / CELL)); i++) {
+        const c = j * N + i;
+        if (cls[c] === RC.building && insideBld(b, i * CELL - HALF + CELL / 2, j * CELL - HALF + CELL / 2)) cls[c] = RC.paved;
+      }
+  }
+  for (let c = 0; c < N * N; c++) {
+    if (cls[c] !== RC.building && cls[c] !== RC.water && cls[c] !== RC.sea) continue;
+    const x = (c % N) * CELL - HALF + CELL / 2, z = Math.floor(c / N) * CELL - HALF + CELL / 2;
+    if (keepOut(x, z, 0)) cls[c] = RC.paved;
+  }
+  const soft = (want: (k: number) => boolean) => {
+    const a = new Float32Array(N * N), out = new Float32Array(N * N);
+    for (let c = 0; c < N * N; c++) a[c] = want(cls[c]) ? 1 : 0;
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        let s = 0, n = 0;
+        for (let v = -1; v <= 1; v++)
+          for (let u = -1; u <= 1; u++) {
+            const ii = i + u, jj = j + v;
+            if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+            s += a[jj * N + ii] * (u || v ? 1 : 2);
+            n += u || v ? 1 : 2;
+          }
+        out[j * N + i] = s / n;
+      }
+    return out;
+  };
+  const mul = new Float32Array(N * N);
+  for (let c = 0; c < N * N; c++) mul[c] = REAL_MUL[cls[c]] ?? 0.8;
+  world.real = { cls, h: Float32Array.from(p.h, (v) => v / 10), wet: soft((k) => k === RC.water), sea: soft((k) => k === RC.sea), mul };
+  const mask = new Uint8Array(N * N);
+  for (let c = 0; c < N * N; c++) if (cls[c] === RC.building || cls[c] === RC.water || cls[c] === RC.sea) mask[c] = 1;
+  world.mask = mask;
+  ZONES.forEach((z, i) => Object.assign(z, p.zones[i] ?? {}));
+  const mulK = new Float32Array(TRASH.length).fill(1);
+  TRASH.forEach((t, i) => (mulK[i] = ITALIA.kinds[t.id] ?? 1));
+  world.kindMul = mulK;
+  placed = null;
+  realBlocks = cls;
+}
+let buildings: Bld[] = [];
+/** Edifici da costruire nel luogo vero attivo (src/real/buildings.ts). */
+export const placeBuildings = () => buildings;
+/** Rifugio e isole ecologiche: lì gli edifici veri non si costruiscono (piazzale libero). */
+export const keepOut = (x: number, z: number, r: number) => Math.hypot(x, z) < 16 + r || STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < 15 + r);
+let realBlocks: Uint8Array | null = null;
+/** Cella in cui non si entra (edificio o mare) in un luogo vero. */
+const solidCell = (i: number, j: number) => {
+  if (!realBlocks || i < 0 || j < 0 || i >= N || j >= N) return false;
+  const k = realBlocks[j * N + i];
+  return k === RC.building || k === RC.sea;
+};
+
 // ---------- quale mondo ----------
 export const PRESTIGE_AT = 0.95; // frazione del mondo da pulire per partire verso il prossimo
 export const PRESTIGE_STEP = 0.5; // +50% crediti e robot per ogni mondo pulito
@@ -108,6 +208,12 @@ export function worldName(n: number) {
   const lap = Math.floor(n / THEMES.length);
   return themeOf(n).name + (lap ? ' ' + ['II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][Math.min(8, lap - 1)] : '');
 }
+/** Dopo i mondi a tema si va in Italia: il viaggio dal mondo n porta a un posto vero? */
+export const italyNext = (n: number) => n + 1 >= THEMES.length;
+/** Nome di dove si gioca adesso (il posto vero o il mondo a tema). */
+export const hereName = () => place?.name ?? worldName(cur);
+/** Nome della prossima meta dal mondo n. */
+export const nextName = (n: number) => (italyNext(n) ? 'Italia' : worldName(n + 1));
 const saltOf = (n: number) => (n === 0 ? 0 : (Math.imul(n, 0x9e3779b1) ^ 0x5bd1e995) | 0);
 
 /** Stato del salvataggio che riparte in un mondo nuovo: si resetta l'economia, si tiene il resto (personaggi, album, trofei, livelli…). */
@@ -128,6 +234,9 @@ export const activeTheme = () => T;
 /** Imposta il mondo n prima di creare Field/terreno: seme, nomi delle zone, forma, pesi, scenario. */
 export function applyWorld(n: number) {
   cur = Math.max(0, Math.floor(n) || 0);
+  place = null;
+  realBlocks = null;
+  world.real = null;
   T = themeOf(cur);
   world.salt = saltOf(cur);
   world.shape = null;
@@ -225,6 +334,7 @@ function shapeFor(id: ThemeId) {
  * (lush: +1 più verde, -1 più giallo). Calcolato per vertice (4 m) da terrain.ts.
  */
 export function surfaceAt(x: number, z: number, h: number, out: number[]) {
+  if (world.real) return realSurface(x, z, out);
   const d = zoneDist(x, z), dr = Math.hypot(x, z);
   const w1 = zoneW(d, 1), w2 = zoneW(d, 2), w3 = zoneW(d, 3), w4 = zoneW(d, 4), w5 = zoneW(d, 5);
   let water = 0, pave = 0, rows = 0, sand = 0, lush = 0;
@@ -266,6 +376,33 @@ export function surfaceAt(x: number, z: number, h: number, out: number[]) {
   out[4] = Math.max(-1, Math.min(1, lush));
   return out;
 }
+/** Suolo di un luogo vero: per vertice (4 m) la media delle celle attorno, così i bordi non sono a scalini. */
+function realSurface(x: number, z: number, out: number[]) {
+  const cls = world.real!.cls;
+  let water = 0, pave = 0, rows = 0, sand = 0, lush = 0;
+  const i0 = Math.floor((x + HALF) / CELL - 0.5), j0 = Math.floor((z + HALF) / CELL - 0.5);
+  for (let v = 0; v <= 1; v++)
+    for (let u = 0; u <= 1; u++) {
+      const i = Math.min(N - 1, Math.max(0, i0 + u)), j = Math.min(N - 1, Math.max(0, j0 + v));
+      const k = cls[j * N + i];
+      if (k === RC.water || k === RC.sea) water += 0.25;
+      else if (k === RC.road || k === RC.rail) pave += 0.25;
+      else if (k === RC.paved) pave += 0.18;
+      else if (k === RC.square || k === RC.sand || k === RC.path) sand += 0.25;
+      else if (k === RC.town || k === RC.building) (sand += 0.1), (lush -= 0.05);
+      else if (k === RC.farm) rows += 0.25;
+      else if (k === RC.park) lush += 0.2;
+      else if (k === RC.wood) lush += 0.3;
+    }
+  const d = Math.hypot(x, z);
+  if (d > 705) sand = Math.max(sand, Math.min(1, (d - 705) / 20)); // la riva del bordo
+  out[0] = water;
+  out[1] = Math.min(1, pave);
+  out[2] = rows;
+  out[3] = Math.min(1, sand);
+  out[4] = Math.max(-1, Math.min(1, lush));
+  return out;
+}
 /** Colore dello sporco (per vertice): mescola le tinte delle zone vicine. */
 export function soilAt(x: number, z: number, out: number[]) {
   const d = zoneDist(x, z);
@@ -295,6 +432,7 @@ let placed: Placed | null = null;
 /** Lo scenario del mondo attivo (calcolato una volta). */
 export function scenery(): Placed {
   if (placed) return placed;
+  if (place) return (placed = realScenery());
   const props: Prop[] = [], solids: Solid[] = [];
   const mask = new Uint8Array(N * N);
   const free = (x: number, z: number, r: number) => {
@@ -548,8 +686,56 @@ export function scenery(): Placed {
   return placed;
 }
 
+/** Scenario di un luogo vero: gli edifici sono a parte (src/real/buildings.ts); qui lampioni lungo le strade e le
+ * celle dove l'erba non rinasce (asfalto, piazze, binari, acqua). */
+function realScenery(): Placed {
+  const props: Prop[] = [];
+  const cls = world.real!.cls;
+  const wet = new Uint8Array(N * N);
+  for (let c = 0; c < N * N; c++) {
+    const k = cls[c];
+    if (k === RC.water || k === RC.sea || k === RC.road || k === RC.square || k === RC.paved || k === RC.rail) wet[c] = 1;
+  }
+  // lampioni: celle di strada al bordo (accanto a una non-strada), radi
+  for (let j = 1; j < N - 1; j++)
+    for (let i = 1; i < N - 1; i++) {
+      const c = j * N + i;
+      if (cls[c] !== RC.road || hash(c, 701) > 0.045) continue;
+      const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([u, v]) => { const k = cls[c + u + v * N]; return k !== RC.road && k !== RC.building && k !== RC.water && k !== RC.sea; });
+      if (!side) continue;
+      const x = i * CELL - HALF + CELL / 2 + side[0] * 1.6, z = j * CELL - HALF + CELL / 2 + side[1] * 1.6;
+      if (Math.hypot(x, z) > 700 || keepOut(x, z, 2)) continue;
+      props.push({ k: 'lamp', x, z, yaw: Math.atan2(-side[0], -side[1]), s: 1, v: 0 });
+    }
+  return { props, solids: [], mask: world.mask!, grid: new Map(), wet };
+}
+
 /** Spinge fuori dallo scenario un cerchio di raggio r in (x,z): ritorna la posizione corretta. */
 export function collide(x: number, z: number, r = 0.6): [number, number] {
+  if (realBlocks) {
+    // luogo vero: edifici e mare sono celle piene, il cerchio esce dai quadrati vicini
+    const ci = Math.floor((x + HALF) / CELL), cj = Math.floor((z + HALF) / CELL);
+    for (let j = cj - 1; j <= cj + 1; j++)
+      for (let i = ci - 1; i <= ci + 1; i++) {
+        if (!solidCell(i, j)) continue;
+        const x0 = i * CELL - HALF, z0 = j * CELL - HALF;
+        const px = Math.max(x0, Math.min(x0 + CELL, x)), pz = Math.max(z0, Math.min(z0 + CELL, z));
+        const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz);
+        if (d >= r) continue;
+        if (d > 1e-4) {
+          x = px + (dx / d) * r;
+          z = pz + (dz / d) * r;
+        } else {
+          // dentro la cella: esce dal lato più vicino
+          const l = x - x0, rr = x0 + CELL - x, t = z - z0, b = z0 + CELL - z, m = Math.min(l, rr, t, b);
+          if (m === l) x = x0 - r;
+          else if (m === rr) x = x0 + CELL + r;
+          else if (m === t) z = z0 - r;
+          else z = z0 + CELL + r;
+        }
+      }
+    return [x, z];
+  }
   const g = scenery().grid.get((Math.floor(x / 16) + 100) * 1000 + Math.floor(z / 16) + 100);
   if (!g) return [x, z];
   for (const s of g) {

@@ -14,6 +14,8 @@ import { fmtKg } from './format';
 import { playerId } from './sync';
 import { nick as savedNick, setNick } from './dailyBoard';
 import { activeWorld } from './worlds';
+import type { RealPlace } from './game';
+import { luogoParam, placeParam } from './real/client';
 
 const PROTO = 2;
 const MAX_PLAYERS = 20;
@@ -49,15 +51,27 @@ const shareUrl = (code: string) => {
   const u = new URL(location.origin + location.pathname);
   u.searchParams.set('coop', code);
   if (activeWorld()) u.searchParams.set('cw', String(activeWorld())); // chi entra non deve ricaricare nel mondo giusto
+  if (herePl()) u.searchParams.set('luogo', herePl());
   return u.toString();
 };
-/** Ricarica nel mondo `w` della stanza (viaggio della squadra, o entrato col mondo sbagliato). */
-function urlInWorld(code: string, w: number) {
+/** Ricarica nel mondo `w` della stanza (viaggio della squadra, o entrato col mondo sbagliato), nel posto vero `pl`. */
+function urlInWorld(code: string, w: number, pl: string) {
   const u = new URL(urlWith(code || null));
   if (w > 0) u.searchParams.set('cw', String(w));
   else u.searchParams.delete('cw');
+  if (pl) u.searchParams.set('luogo', pl);
+  else u.searchParams.delete('luogo');
   return u.toString();
 }
+const herePl = () => {
+  const p = luogoParam();
+  return p ? placeParam(p) : '';
+};
+const parsePl = (v: string): RealPlace | null => {
+  const [lat, lon, ...rest] = v.split(',');
+  const p = { lat: Number(lat), lon: Number(lon), name: rest.join(',') };
+  return Number.isFinite(p.lat) && Number.isFinite(p.lon) ? p : null;
+};
 
 // ---------- ingresso dal titolo: "Gioca insieme" ----------
 export function mountCoopEntry() {
@@ -214,6 +228,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
   let host = '';
   let pot = 0;
   let startAt = Date.now(), clockOff = 0, worldAt = Date.now();
+  let donePlaces: string[] = []; // posti d'Italia già puliti dalla stanza
   let players: PlayerRow[] = [];
   let joinedOnce = false, left = false, fatal = '';
   let retry = 0, online = false;
@@ -319,7 +334,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
     ws = sock;
     sock.onopen = () => {
       const st = styleOf(ctx.s());
-      send({ t: 'hello', v: PROTO, player: playerId(), nick: savedNick() || '', items: ITEMS, w: activeWorld(), ...(code ? { room: code } : { create: true }), look: { h: st.hat, p: st.paint } });
+      send({ t: 'hello', v: PROTO, player: playerId(), nick: savedNick() || '', items: ITEMS, w: activeWorld(), pl: herePl(), ...(code ? { room: code } : { create: true }), look: { h: st.hat, p: st.paint } });
     };
     sock.onmessage = (e) => {
       let m: any;
@@ -365,6 +380,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
         caps = Array.isArray(m.caps) ? m.caps : [];
         startAt = m.startAt;
         worldAt = typeof m.worldAt === 'number' ? m.worldAt : m.startAt;
+        donePlaces = Array.isArray(m.done) ? m.done.filter((x: unknown) => typeof x === 'string') : [];
         clockOff = m.now - Date.now();
         online = true;
         retry = 0;
@@ -378,11 +394,12 @@ export function createCoop(ctx: CoopCtx, param: string) {
       case 'moved': {
         // la squadra è partita (o la stanza è in un altro mondo): si ricarica lì, niente più messaggi da qui
         const w = Math.max(0, Math.floor(Number(m.w) || 0));
-        if (w === activeWorld() && !m.by) break;
+        const pl = typeof m.pl === 'string' ? m.pl : '';
+        if (w === activeWorld() && pl === herePl() && !m.by) break;
         left = true;
         online = false;
         ws?.close();
-        ctx.moved(w, typeof m.by === 'string' ? m.by : '', urlInWorld(code || (q.get('coop') ?? ''), w));
+        ctx.moved(w, typeof m.by === 'string' ? m.by : '', urlInWorld(code || (q.get('coop') ?? ''), w, pl));
         break;
       }
       case 'me': {
@@ -829,9 +846,13 @@ export function createCoop(ctx: CoopCtx, param: string) {
     get canTravel() {
       return online && caps.includes('world');
     },
-    /** Nuovo mondo per tutta la stanza: il server risponde a tutti con 'moved'. */
-    travel() {
-      send({ t: 'travel', w: activeWorld() + 1 });
+    /** Nuovo mondo per tutta la stanza (in Italia: il posto scelto): il server risponde a tutti con 'moved'. */
+    travel(pl?: RealPlace | null) {
+      send({ t: 'travel', w: activeWorld() + 1, pl: pl ? placeParam(pl) : '' });
+    },
+    /** Posti d'Italia che la stanza ha già pulito (più quello di adesso, se è pulito: lo aggiunge il chiamante). */
+    get done(): RealPlace[] {
+      return donePlaces.map(parsePl).filter((p): p is RealPlace => !!p);
     },
     /** Pagella del finale: chi ha versato quanto in questo mondo, i robot, da quando ci siete. */
     standings: () => ({

@@ -33,10 +33,14 @@ export type State = {
   world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
   style: Style; // cappello, vernice, scia (src/cosmetics.ts); i salvataggi vecchi prendono il default
   explore?: ExploreState; // luoghi scoperti, casse aperte, mappa svelata (src/explore.ts); si azzera cambiando mondo
+  place?: RealPlace; // luogo vero d'Italia in cui si gioca (src/real), dopo i mondi a tema; assente nei mondi a tema
+  italia?: RealPlace[]; // luoghi veri già puliti (si accendono sulla mappa e sbloccano i vicini)
   pressed: number[]; // kg scaricati a ogni isola ecologica (pile di balle, src/tower.ts); si azzera cambiando mondo
   fieldV: number; // versione della disposizione dei rifiuti: se cambia, il mondo riparte sporco (FIELD_V)
 };
 /** Eventi a sorpresa e boss di zona: contatori e boss sconfitti, vita e posto dei boss apparsi. */
+/** Un posto d'Italia: nome e coordinate (l'id del pacchetto è lat,lon a 4 decimali). */
+export type RealPlace = { name: string; lat: number; lon: number };
 export type Surprise = { events: number; kinds: Record<string, number>; bossDone: number[]; bossHp: Record<number, number>; bossAt: Record<number, [number, number]> };
 export const freshSurprise = (): Surprise => ({ events: 0, kinds: {}, bossDone: [], bossHp: {}, bossAt: {} });
 /** Tutorial finito (o saltato). */

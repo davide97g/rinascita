@@ -43,7 +43,37 @@ export const world = {
   shape: null as null | ((x: number, z: number, h: number) => number),
   kindMul: null as null | Float32Array,
   mask: null as null | Uint8Array,
+  /** Luogo vero d'Italia (src/real): altezze, acqua e densità dei rifiuti per cella al posto della geografia inventata. */
+  real: null as null | RealGrid,
 };
+export type RealGrid = {
+  cls: Uint8Array; // classe di suolo per cella (src/real/place.ts C)
+  h: Float32Array; // altezze di gioco (m) sulla griglia da 16 m, 97 × 97
+  wet: Float32Array; // acqua (fiumi, laghi) per cella, ammorbidita 0..1
+  sea: Float32Array; // mare per cella, ammorbidito 0..1
+  mul: Float32Array; // densità dei rifiuti per cella (strade e piazze più sporche, boschi meno)
+};
+const RH = 16, RHN = WORLD / RH + 1;
+/** Valore bilineare di un campo per cella (centri delle celle). */
+function cellField(a: Float32Array, x: number, z: number) {
+  const fx = Math.min(N - 1.001, Math.max(0, (x + HALF) / CELL - 0.5)), fz = Math.min(N - 1.001, Math.max(0, (z + HALF) / CELL - 0.5));
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, k = j * N + i;
+  return a[k] * (1 - u) * (1 - v) + a[k + 1] * u * (1 - v) + a[k + N] * (1 - u) * v + a[k + N + 1] * u * v;
+}
+/** Altezza di un luogo vero: il rilievo (Terrarium) con gli alvei scavati, il mare sotto il pelo dell'acqua e il bordo
+ * del mondo che scende in mare come nelle isole a tema. */
+function realHeight(x: number, z: number) {
+  const R = world.real!;
+  const fx = Math.min(RHN - 1.001, Math.max(0, (x + HALF) / RH)), fz = Math.min(RHN - 1.001, Math.max(0, (z + HALF) / RH));
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, k = j * RHN + i;
+  let h = R.h[k] * (1 - u) * (1 - v) + R.h[k + 1] * u * (1 - v) + R.h[k + RHN] * (1 - u) * v + R.h[k + RHN + 1] * u * v;
+  h -= 1.7 * cellField(R.wet, x, z); // fiumi e laghi: il letto più basso delle rive
+  const sea = cellField(R.sea, x, z);
+  h = h * (1 - sea) + -3 * sea;
+  const d = Math.hypot(x, z);
+  if (d > 700) h += (-2.6 - h) * Math.min(1, ((d - 700) / 48) ** 1.5); // il bordo: una riva che scende in mare
+  return Math.max(h, -4);
+}
 
 // ---------- hash & rumore ----------
 export function hash(a: number, b = 0): number {
@@ -115,6 +145,7 @@ function stationPads() {
 }
 function rawHeight(x: number, z: number): number {
   const d = Math.hypot(x, z);
+  if (world.real) return realHeight(x, z) + siteBump(x, z) * 0.5 * Math.min(1, Math.max(0, (d - 14) / 16));
   const flat = Math.min(1, Math.max(0, (d - 18) / 50));
   const hills = (fbm(x * 0.004, z * 0.004, 3, 4) - 0.5) * 34;
   // più lontano dal rifugio, montagnole di scarti più alte
@@ -142,6 +173,7 @@ export function pileSites() {
       const distance = inner + (outer - inner) * (0.2 + 0.6 * hash(seed, 82));
       const x = Math.cos(angle) * distance, z = Math.sin(angle) * distance;
       if (STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < STATION_R + 16)) continue;
+      if (world.real && world.mask?.[cellOf(x, z)]) continue; // luogo vero: niente cumuli sopra case e fiumi
       const r = zone === 0 ? 7 : 11 + hash(seed, 83) * 9;
       const h = zone === 0 ? 0.6 : 2 + hash(seed, 84) * 3;
       const site = { x, z, r, h, zone, seed };
@@ -238,7 +270,7 @@ export class Field {
       const d = Math.hypot(x, z);
       if (d < 8) continue; // il rifugio
       if (world.mask?.[c]) continue; // sotto lo scenario (worlds.ts)
-      let n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5));
+      let n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5) * (world.real ? world.real.mul[c] : 1));
       if (d > 15 && inSite(x, z)) n = Math.max(n, SLOTS - (hash(c, 78) < 0.25 ? 1 : 0)); // nei cumuli le celle sono piene
       this.cellCount[c] = Math.min(SLOTS, Math.max(d < 11 ? 0 : 2, n));
     }
