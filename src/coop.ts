@@ -207,6 +207,8 @@ export function createCoop(ctx: CoopCtx, param: string) {
   let readyRes: (() => void) | null = null, readyRej: ((e: Error) => void) | null = null;
   const ready = new Promise<void>((res, rej) => ((readyRes = res), (readyRej = rej)));
   let firstField = '';
+  /** Cosa sa fare il server (un server più vecchio non manda caps: niente lift né pose della gru). */
+  let caps: string[] = [];
 
   // ---------- crediti: salvadanaio del server + quelli fatti qui e non ancora confermati ----------
   let seq = 0;
@@ -344,6 +346,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
       case 'joined': {
         code = m.code;
         you = m.you;
+        caps = Array.isArray(m.caps) ? m.caps : [];
         startAt = m.startAt;
         clockOff = m.now - Date.now();
         online = true;
@@ -784,10 +787,16 @@ export function createCoop(ctx: CoopCtx, param: string) {
     /** Gru: il carico è finito nella pressa (kg e crediti già messi in s.kg). */
     lift(kg: number, c: number) {
       if (!(kg > 0)) return;
+      if (online && !caps.includes('lift')) {
+        // server vecchio: passa come uno scarico (il server lo limita al ritmo del cestino)
+        this.unloadPart(kg, c);
+        return this.unloadDone();
+      }
       if (!sendEarn('lift', { kg, c }, c)) setTimeout(() => this.lift(kg, c), 1500);
     },
     /** Gru guidata adesso (posa, ~8 al secondo) o lasciata (null). */
     crane(st: { c: number; y: number; r: number; h: number; k: number } | null) {
+      if (!caps.includes('crane')) return;
       send(st ? { t: 'crane', c: st.c, y: +st.y.toFixed(3), r: +st.r.toFixed(2), h: +st.h.toFixed(2), k: st.k } : { t: 'crane', c: -1 });
     },
     /** Premi locali (livello, missione, rifiuto d'oro). */
