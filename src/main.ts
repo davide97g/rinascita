@@ -17,6 +17,7 @@ import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
+import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
@@ -326,6 +327,7 @@ addEventListener('keydown', (e) => {
   }
   if (k === 'escape') closeShop();
   if (k === 'e' && !e.repeat) autoUnload(true);
+  if (!e.repeat) abil.key(k); // Q magnete, F onda d'urto (src/abilities.ts)
   if (k === 'm') muteBtn();
 });
 addEventListener('keyup', (e) => {
@@ -413,6 +415,56 @@ if (hasPad) {
 }
 $('shopBtn').addEventListener('click', () => toggleShop());
 const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
+// abilità attive (src/abilities.ts): bottoni nel dock e nella barra del telefono, effetti qui sotto
+const abil = createAbilities({ scene, dock: $('dock'), padMid: document.querySelector('#pad .mid') as HTMLElement, use: useAbility });
+const ABIL_SEEN = 'trashme-abil';
+function useAbility(id: AbilityId) {
+  if (!started || !toolModel) return false;
+  const g = G.gear(s);
+  const at = new THREE.Vector3(P.x, groundY(P.x, P.z), P.z);
+  if (id === 'magnete') {
+    sfx.magnet();
+    buzz(40, 0);
+    return true;
+  }
+  // onda d'urto: tutto quello che c'è nel raggio, anche un livello sopra l'attrezzo, finché ci sta nel cestino
+  const R = shockRadius(g.radius);
+  let space = g.bin - s.bin;
+  for (const f of flyers) if (f.by === 'me') space -= f.kg;
+  if (space <= g.bin * 0.01) {
+    sfx.cantAfford();
+    toast('Cestino pieno: prima scarica, poi l’onda d’urto.');
+    return false;
+  }
+  const cand: Item[] = [];
+  field.near(P.x, P.z, R, (it) => {
+    if (TRASH[it.kind].tier <= g.tier + 1 && Math.hypot(it.x - P.x, it.z - P.z) <= R) cand.push({ ...it });
+  });
+  cand.sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z));
+  const nz = toolModel.nozzle, to = () => nz.getWorldPosition(new THREE.Vector3());
+  let n = 0;
+  for (const it of cand) {
+    if (n >= SHOCK_MAX) break;
+    const kg = TRASH[it.kind].kg;
+    if (kg > space && (n > 0 || s.bin > 0 || kg > g.bin * 1.5)) continue;
+    launch(it, 'me', to, g.pull * 4, R, g.tier + 1);
+    space -= kg;
+    n++;
+  }
+  abil.shockwave(at, R);
+  shake = Math.min(1, shake + 0.7);
+  toolKick = 1;
+  sfx.shock();
+  buzz([50, 30, 90], 0);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2, r = R * (0.5 + Math.random() * 0.4);
+    const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+    dust(new THREE.Vector3(x, groundY(x, z) + 0.4, z), 1.1, 2);
+  }
+  sparks.burst(at.clone().setY(at.y + 0.6), 50, 'metal', 1.4);
+  if (!n) toast('Onda d’urto a vuoto: qui non c’è niente da strappare.');
+  return true;
+}
 
 // ---------- Sfida del giorno (src/daily.ts): arena a parte, il mondo resta fermo finché non torni ----------
 const daily = createDaily({
@@ -1303,6 +1355,13 @@ function updatePlayer(dt: number) {
     g.flow *= 2;
     g.pull *= 2;
   }
+  const magnet = abil.active('magnete');
+  if (magnet) {
+    g.radius *= MAGNET.radius;
+    g.flow *= MAGNET.flow;
+    g.pull *= MAGNET.pull;
+  }
+  const reach = magnet ? 0 : 0.45; // col magnete il risucchio è tutto attorno a Bidino, non davanti
   let ix = 0, iz = 0;
   if (keys.has('w') || keys.has('arrowup')) iz -= 1;
   if (keys.has('s') || keys.has('arrowdown')) iz += 1;
@@ -1373,7 +1432,7 @@ function updatePlayer(dt: number) {
   rt.rotation.y = P.h + (hop > 0 ? hk * Math.PI * 2 : 0);
 
   // risucchio
-  const on = sucking();
+  const on = sucking() || magnet;
   let mine = 0, mineKg = 0;
   for (const f of flyers)
     if (f.by === 'me') {
@@ -1389,7 +1448,7 @@ function updatePlayer(dt: number) {
   }
   if (s.bin < g.bin * 0.5) fullWarned = false;
   if (on && toolModel && !full) {
-    const cx = P.x + Math.sin(P.h) * g.radius * 0.45, cz = P.z + Math.cos(P.h) * g.radius * 0.45;
+    const cx = P.x + Math.sin(P.h) * g.radius * reach, cz = P.z + Math.cos(P.h) * g.radius * reach;
     const cand: Item[] = [];
     let heavy: Item | null = null;
     field.near(cx, cz, g.radius, (it) => {
@@ -1427,7 +1486,7 @@ function updatePlayer(dt: number) {
   }
   updateBin(dt, g.bin);
   {
-    const cx = P.x + Math.sin(P.h) * g.radius * 0.45, cz = P.z + Math.cos(P.h) * g.radius * 0.45;
+    const cx = P.x + Math.sin(P.h) * g.radius * reach, cz = P.z + Math.cos(P.h) * g.radius * reach;
     updateGold(dt, g, on && !full, cx, cz);
     const nzp = toolModel ? toolModel.nozzle.getWorldPosition(_v2) : _v2.set(P.x, 1, P.z);
     fx.setSwirl(on && !full, _v.set(cx, groundY(cx, cz), cz), nzp, g.radius, frenzy > 0);
@@ -1438,6 +1497,12 @@ function updatePlayer(dt: number) {
   toolKick *= Math.exp(-dt * 8);
   const riding = toolModel?.mount === 'ride';
   bidino.anim(now, dt, { speed: P.speed, sucking: on, riding });
+  for (const a of abil.update(dt, g.tier, rt.position, g.radius, true)) {
+    const seen = (localStorage.getItem(ABIL_SEEN) || '').split(',');
+    if (seen.includes(a.id)) continue;
+    localStorage.setItem(ABIL_SEEN, [...seen.filter(Boolean), a.id].join(','));
+    banner(`Nuova abilità: ${a.name}`, `${a.desc} ${hasPad ? 'Bottone sotto lo Shop.' : `Tasto ${a.key}.`}`);
+  }
   toolModel?.anim(now, dt, { speed: P.speed, sucking: on, power: Math.min(1, flowLoad.v + toolKick) });
 }
 
@@ -2388,6 +2453,7 @@ function frame(t: number) {
     // Sfida del giorno: si aggiorna e si disegna solo l'arena
     setMood('sfida'); // brano della sfida (se c'è)
     daily.update(dt, t);
+    abil.update(dt, -1, _v, 1, false); // nella Sfida del giorno niente abilità
     composer.render();
     return;
   }
@@ -2776,5 +2842,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

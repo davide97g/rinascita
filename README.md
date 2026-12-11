@@ -12,6 +12,10 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
+- Abilità (`src/abilities.ts`): Magnete (Q, da forza 1): 5 s di risucchio tutto attorno a Bidino, raggio ×2,4,
+  flusso ×3, senza tenere premuto; ricarica 28 s. Onda d'urto (F, da forza 3): strappa in un colpo fino a 70 pezzi nel
+  raggio (2,6× l'attrezzo), anche di un livello sopra, finché ci stanno nel cestino; ricarica 40 s. Sul telefono due
+  bottoni tondi sotto lo Shop. Non nella Sfida del giorno. Ricarica non salvata.
 - Pressa e Torre (`src/tower.ts`): quello che scarichi resta nel mondo. Ogni isola ha la sua pila di balle pressate
   (`s.pressed[i]` kg, fino a 3×3×4 balle; si azzera cambiando mondo), le balle dello scarico volano in cima alla pila.
   Al rifugio la Torre cresce con la % di mondo pulita (56 piani 3×3, ~83 m) con un faro ambra che si vede nella

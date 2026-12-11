@@ -853,6 +853,25 @@ export const sfx = {
   tab() {
     blip(900, 700, t0(), 0.04, 0.05, 'triangle');
   },
+  /** Magnete: ronzio che sale e si apre, come una bobina che si carica. */
+  magnet() {
+    if (!ctx) return;
+    const t = t0();
+    blip(70, 220, t, 0.7, 0.16, 'sawtooth');
+    blip(140, 440, t + 0.02, 0.6, 0.06, 'square');
+    noise(t, 0.6, 0.05, 1800, 'bandpass', 6);
+    [74, 81].forEach((m, i) => blip(hz(m), hz(m), t + 0.45 + i * 0.07, 0.2, 0.05, 'triangle'));
+  },
+  /** Onda d'urto: botta bassa, soffio d'aria che si allarga, sferragliare. */
+  shock() {
+    if (!ctx) return;
+    const t = t0();
+    blip(120, 32, t, 0.5, 0.42, 'sine');
+    blip(240, 60, t, 0.18, 0.12, 'triangle');
+    noise(t, 0.7, 0.22, 900, 'lowpass', 0.7, sfxBus, 0.002);
+    noise(t + 0.05, 0.5, 0.08, 3200, 'bandpass', 1.5);
+    for (let i = 0; i < 5; i++) hitMat('metal', 2 + (i % 3), t + 0.12 + i * 0.05 + Math.random() * 0.03, 0.6);
+  },
 };
 
 // ---------- notte (ciclo giorno-notte, src/daynight.ts) ----------
