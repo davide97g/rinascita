@@ -1,10 +1,11 @@
 // La gru: una per isola ecologica (tranne quella del rifugio), dietro l'isola. Bidino sale sulla pedana della gru e la
-// guida come l'officina: il braccio gira, il carrello va avanti e indietro, il gancio (un elettromagnete) scende,
-// aggancia un ingombrante anche troppo grosso per l'attrezzo, e lo porta nella pressa accanto. Qui: modello (statico
+// guida come l'officina: il braccio gira, il carrello va avanti e indietro, la bocchetta gigante appesa al cavo scende
+// e, trascinata sul terreno, aspira fortissimo tutto quello che ha sotto (anche gli ingombranti troppo grossi per
+// l'attrezzo); il tubo porta tutto nella pressa accanto. Qui: modello (statico
 // cotto in poche geometrie condivise da tutte le gru), posa e fisica (oscillazione del carico appeso al cavo).
-// La logica di gioco (cosa si aggancia, crediti, balle, coop) sta in main.ts.
+// La logica di gioco (cosa aspira, crediti, balle, coop) sta in main.ts.
 import * as THREE from 'three';
-import { PI, bake, box, cyl, glow, group, mat, mesh, metal, part, rbox, sphere } from './models/kit';
+import { PI, bake, box, cyl, glow, group, mat, mesh, metal, part, rbox, sphere, torus } from './models/kit';
 
 export const CRANE = {
   H: 17, // altezza del braccio (sopra la base)
@@ -14,7 +15,8 @@ export const CRANE = {
   pad: [3.4, -8.4] as const,
   hopper: [-4.6, -8.2] as const,
   PAD_R: 1.3, // raggio della pedana
-  HOPPER_R: 3.2, // quanto vicino sopra la pressa deve stare il carico per lasciarlo cadere dentro
+  SUCK_R: 5.5, // raggio del risucchio sotto la bocchetta
+  WORK_H: 2.4, // altezza della bocchetta sul terreno mentre aspira
   LEVEL: 8, // livello di Bidino che sblocca le gru
 };
 export const HOOK_TOP = CRANE.H - 2.6;
@@ -119,21 +121,27 @@ export function buildCrane() {
   const trolley = group([mesh(box(1.1, 0.35, 1.2), metal(DARK, 0.5), { p: [0, 0, 0] }), mesh(cyl(0.18, 0.18, 1.3, 10), metal(STEEL, 0.4), { p: [0, -0.25, 0], r: [0, 0, PI / 2] })], { p: [0, 0.35, 10] });
   slew.add(trolley);
   // cavo e gancio (nel sistema della gru, non del braccio: il carico oscilla per conto suo)
-  const cable = mesh(cyl(0.035, 0.035, 1, 6), metal(0x1d1e20, 0.5), {}, false);
-  const magGlow = mat(0x6fb6ff, { emissive: 0x6fb6ff, emissiveIntensity: 0 });
+  const cable = mesh(cyl(0.11, 0.11, 1, 10), mat(0x1d1e20, { rough: 0.85 }), {}, false); // tubo dell'aspirazione
+  const suckGlow = mat(0xffb347, { emissive: 0xffb347, emissiveIntensity: 0 });
+  const bellMat = mat(YEL, { rough: 0.5 });
+  bellMat.side = THREE.DoubleSide;
   const hook = group([
-    mesh(cyl(0.85, 0.85, 0.32, 24), metal(0x3b3d40, 0.45), { p: [0, 0, 0] }),
-    mesh(cyl(0.9, 0.9, 0.1, 24), mat(YEL, { rough: 0.5 }), { p: [0, 0.12, 0] }),
-    mesh(box(0.3, 0.45, 0.12), metal(STEEL, 0.4), { p: [0, 0.38, 0] }),
-    mesh(cyl(0.7, 0.7, 0.04, 24), magGlow, { p: [0, -0.18, 0] }, false),
+    mesh(cyl(0.6, 1.55, 1.3, 28, true), bellMat, { p: [0, -0.2, 0] }), // campana della bocchetta, aperta sotto
+    mesh(torus(1.55, 0.13, 8, 32), mat(0x1d1e20, { rough: 0.9 }), { p: [0, -0.85, 0], r: [PI / 2, 0, 0] }), // bordo di gomma
+    mesh(rbox(1.15, 0.75, 1.15, 0.08), metal(DARK, 0.5), { p: [0, 0.8, 0] }), // motore
+    mesh(box(1.2, 0.14, 1.2), mat(YEL, { rough: 0.5 }), { p: [0, 0.5, 0] }),
+    mesh(cyl(0.58, 0.58, 0.05, 24), suckGlow, { p: [0, 0.42, 0] }, false), // gola che si accende quando aspira
+    mesh(cyl(0.12, 0.12, 0.5, 8), metal(STEEL, 0.4), { p: [0.7, 1.0, 0], r: [0, 0, 0.5] }),
   ]);
-  // anello a terra sotto il gancio: bianco = niente, verde = si aggancia, rosso = troppo pesante
+  /** Bocca della bocchetta, in coordinate del gancio: i rifiuti volano qui. */
+  const mouth = new THREE.Vector3(0, -0.4, 0);
+  // anello a terra sotto la bocchetta: quanto aspira (ambra quando aspira)
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.15, 32), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), ringMat);
   ring.rotation.x = -PI / 2;
   ring.renderOrder = 2;
   g.add(mastM, slew, cable, hook);
-  return { group: g, slew, trolley, cable, hook, magGlow, ring, ringMat };
+  return { group: g, slew, trolley, cable, hook, suckGlow, mouth, ring, ringMat };
 }
 
 /** La pedana di guida: anello giallo e nero, leggio con la leva, cartello GRU. Bagliore = proximity (0..1). */
@@ -217,39 +225,24 @@ export class CraneCtl {
   yaw = 0;
   r = 14;
   h = HOOK_TOP;
+  hT = HOOK_TOP; // altezza voluta della bocchetta (giù a terra quando aspira)
   vyaw = 0;
   vr = 0;
-  mode: 'idle' | 'down' | 'up' = 'idle';
-  bottom = 0;
   sw = new THREE.Vector2();
   swv = new THREE.Vector2();
   private p0 = new THREE.Vector2(NaN, NaN);
   private v0 = new THREE.Vector2();
-  /** Avanza: turn (-1..1) gira il braccio, out (-1..1) sposta il carrello; ritorna 'bottom' quando il gancio tocca. */
-  step(dt: number, turn: number, out: number, heavy = 0): 'bottom' | 'top' | null {
+  /** Avanza: turn (-1..1) gira il braccio, out (-1..1) sposta il carrello; la bocchetta va verso hT. */
+  step(dt: number, turn: number, out: number) {
     const dtc = Math.min(dt, 0.05);
     this.vyaw += (turn * 0.75 - this.vyaw) * Math.min(1, dtc * 3);
     this.vr += (out * 9 - this.vr) * Math.min(1, dtc * 4);
     this.yaw += this.vyaw * dtc;
     this.r = Math.min(CRANE.REACH[1], Math.max(CRANE.REACH[0], this.r + this.vr * dtc));
     if ((this.r <= CRANE.REACH[0] && this.vr < 0) || (this.r >= CRANE.REACH[1] && this.vr > 0)) this.vr = 0;
-    let ev: 'bottom' | 'top' | null = null;
-    if (this.mode === 'down') {
-      this.h -= 10 * dtc;
-      if (this.h <= this.bottom) {
-        this.h = this.bottom;
-        this.mode = 'up';
-        ev = 'bottom';
-      }
-    } else if (this.mode === 'up') {
-      this.h += (7 - heavy * 3) * dtc;
-      if (this.h >= HOOK_TOP) {
-        this.h = HOOK_TOP;
-        this.mode = 'idle';
-        ev = 'top';
-      }
-    }
-    // pendolo: il carrello accelera, il carico resta indietro e poi oscilla (smorzato)
+    const hT = Math.min(HOOK_TOP, this.hT);
+    this.h += Math.max(-10 * dtc, Math.min(7 * dtc, hT - this.h));
+    // pendolo: il carrello accelera, la bocchetta resta indietro e poi oscilla (smorzata; più rigida vicino a terra)
     const px = Math.sin(this.yaw) * this.r, pz = Math.cos(this.yaw) * this.r;
     if (Number.isNaN(this.p0.x)) this.p0.set(px, pz);
     const vx = (px - this.p0.x) / dtc, vz = (pz - this.p0.y) / dtc;
@@ -257,13 +250,12 @@ export class CraneCtl {
     this.p0.set(px, pz);
     this.v0.set(vx, vz);
     const L = Math.max(1, CRANE.H - 0.3 - this.h);
-    const k = 9.8 / L, c = 1.4;
-    this.swv.x += (-k * this.sw.x - c * this.swv.x - Math.max(-30, Math.min(30, ax)) * 0.9) * dtc;
-    this.swv.y += (-k * this.sw.y - c * this.swv.y - Math.max(-30, Math.min(30, az)) * 0.9) * dtc;
+    const k = 9.8 / L, c = 1.8;
+    this.swv.x += (-k * this.sw.x - c * this.swv.x - Math.max(-30, Math.min(30, ax)) * 0.7) * dtc;
+    this.swv.y += (-k * this.sw.y - c * this.swv.y - Math.max(-30, Math.min(30, az)) * 0.7) * dtc;
     this.sw.addScaledVector(this.swv, dtc);
-    const lim = L * 0.35;
+    const lim = L * 0.3;
     if (this.sw.length() > lim) this.sw.setLength(lim);
-    return ev;
   }
   /** Gancio in coordinate della gru. */
   hookLocal(out: THREE.Vector3) {

@@ -236,14 +236,11 @@ let benchIn = false, atBench: Bench | null = null, benchK = 0, benchAlert = fals
 const benchCam = { x: 0, z: 0, yaw: 0 };
 
 // ---------- gru (src/crane.ts): una dietro ogni isola ecologica, si guida dalla pedana GRU ----------
-type CraneLoad = { kind: number; kg: number; mesh: THREE.Mesh };
 type CraneSite = {
   st: (typeof stations)[number]; m: CraneModel; ctl: CraneCtl; pad: ReturnType<typeof buildCranePad>; hop: ReturnType<typeof buildHopper>;
   px: number; pz: number; hx: number; hz: number; mx: number; mz: number;
-  load: CraneLoad | null; auto: boolean; cand: Item | null; candOk: boolean;
-  drop: { mesh: THREE.Mesh; vy: number; t: number; kind: number; kg: number } | null;
-  remote: { pid: string; nick: string; at: number; y: number; r: number; h: number; k: number; mesh: THREE.Mesh | null } | null;
-  press: number;
+  remote: { pid: string; nick: string; at: number; y: number; r: number; h: number; k: number } | null;
+  press: number; acc: number; accC: number; sentAt: number; baleAcc: number; got: number; heavy: number;
 };
 const cranes: CraneSite[] = [];
 for (const st of stations) {
@@ -266,140 +263,89 @@ for (const st of stations) {
   ctl.r = Math.max(CRANE.REACH[0], Math.hypot(rx, rz));
   poseCrane(m, ctl);
   HOME_COL.push({ x: mx, z: mz, r: 2.1 }, { x: hx, z: hz, r: 2.0 });
-  cranes.push({ st, m, ctl, pad, hop, px, pz, hx, hz, mx, mz, load: null, auto: false, cand: null, candOk: false, drop: null, remote: null, press: 0 });
+  cranes.push({ st, m, ctl, pad, hop, px, pz, hx, hz, mx, mz, remote: null, press: 0, acc: 0, accC: 0, sentAt: 0, baleAcc: 0, got: 0, heavy: 0 });
 }
-let craneOn: CraneSite | null = null, craneIn = false, craneK = 0, craneSentAt = 0;
+let craneOn: CraneSite | null = null, craneIn = false, craneK = 0, craneSentAt = 0, craneSuck = false;
 const craneView = { mx: 0, mz: 0, hx: 0, hz: 0 };
 const _cv = new THREE.Vector3(), _cw = new THREE.Vector3();
-/** Forza massima che la gru riesce a sollevare: due più dell'attrezzo (fino ai colossi). */
+/** Forza massima che la gru riesce ad aspirare: due più dell'attrezzo (fino ai colossi). */
 const craneMax = () => Math.min(6, G.gear(s).tier + 2);
 const craneUnlocked = () => s.fun.level >= CRANE.LEVEL;
+/** Bocca della bocchetta nel mondo (i rifiuti aspirati volano qui). */
+const craneMouth = (c: CraneSite) => {
+  const v = new THREE.Vector3();
+  return () => c.m.hook.localToWorld(v.copy(c.m.mouth));
+};
 function enterCrane(c: CraneSite) {
   craneOn = c;
-  c.auto = false;
+  craneSuck = false;
   keys.clear();
   mouseSuck = keySuck = padSuck = false;
   joy.x = joy.y = 0;
   P.vx = P.vz = 0;
+  c.got = 0;
   $('craneHud').hidden = false;
-  $('suckBtn').textContent = 'AGGANCIA';
+  $('suckBtn').setAttribute('aria-pressed', 'false');
   sfx.tab();
   buzz(20, 0);
   if (!localStorage.getItem('trashme-gru1')) {
     localStorage.setItem('trashme-gru1', '1');
-    toast(hasPad ? 'Gru: joystick per girare e spostare il gancio, AGGANCIA per agganciare e mollare.' : 'Gru: WASD o frecce per girare e spostare il gancio, Spazio per agganciare e mollare, Esc per uscire.');
+    toast(hasPad ? 'Gru: joystick per girare e spostare la bocchetta, ASPIRA per calarla e aspirare.' : 'Gru: WASD o frecce per girare e spostare la bocchetta, tieni Spazio per calarla e aspirare, Esc per uscire.');
   }
 }
 function exitCrane() {
   const c = craneOn;
   if (!c) return;
   craneOn = null;
+  craneSuck = false;
   $('craneHud').hidden = true;
-  $('suckBtn').textContent = 'ASPIRA';
+  $('suckBtn').setAttribute('aria-pressed', 'false');
   keys.clear();
-  if (c.load) {
-    c.auto = true; // il carico non resta appeso: la gru lo porta da sola nella pressa
-    toast('La gru porta il carico nella pressa da sola.');
-  }
+  if (c.got > 0) bigCard('Gru', c.got, false);
   coop?.crane(null);
 }
-/** Spazio / AGGANCIA: giù il gancio, oppure molla il carico sopra la pressa. */
-function craneAct() {
-  const c = craneOn;
-  if (!c || c.drop) return;
-  if (c.load) {
-    if (c.ctl.mode !== 'idle') return;
-    c.m.hook.getWorldPosition(_cv);
-    if (Math.hypot(_cv.x - c.hx, _cv.z - c.hz) < CRANE.HOPPER_R) releaseCrane(c);
-    else {
-      toast('Portalo sopra la pressa (la vasca a strisce gialle) e mollalo lì.');
-      sfx.tab();
-    }
-    return;
-  }
-  if (c.ctl.mode !== 'idle') return;
-  c.m.hook.getWorldPosition(_cv);
-  const baseY = c.m.group.getWorldPosition(_cw).y;
-  const it = c.cand;
-  const top = it ? groundY(it.x, it.z) + TRASH[it.kind].size * 1.1 + 0.2 : groundY(_cv.x, _cv.z) + 0.4;
-  c.ctl.bottom = Math.min(c.ctl.h, top - baseY);
-  c.ctl.mode = 'down';
-  sfx.strain(3, 0.3);
-}
-function grabCrane(c: CraneSite, it: Item) {
-  const t = TRASH[it.kind];
-  view.matrix(it, _m4);
-  if (!(coop ? coop.removeAs('p', it) : field.remove(it.id, it))) return;
-  view.hide(it.id);
-  if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
-  const mesh = new THREE.Mesh(trashGeometry(t.id), trashMaterial);
-  mesh.castShadow = true;
-  _m4.decompose(mesh.position, mesh.quaternion, mesh.scale);
-  scene.add(mesh);
-  c.m.hook.attach(mesh);
-  c.load = { kind: it.kind, kg: t.kg, mesh };
-  _v.set(it.x, groundY(it.x, it.z) + 0.05, it.z);
-  clods(_v, 4 + t.tier * 2, 0.8 + t.size * 0.5);
-  dust(_v, 0.5 + t.size, 3 + t.tier);
-  sfx.rip(MAT[t.id], t.tier);
-  buzz(30, 0);
-  shake = Math.min(1, shake + 0.05 * t.tier);
-}
-function releaseCrane(c: CraneSite) {
-  const ld = c.load!;
-  scene.attach(ld.mesh);
-  c.drop = { mesh: ld.mesh, vy: 0, t: 0, kind: ld.kind, kg: ld.kg };
-  c.load = null;
-  sfx.pop(2);
-}
-/** Il carico è nella pressa: crediti, balle alla pila, album, missioni, xp (come aspirarlo, ma senza cestino). */
-function deliverCrane(c: CraneSite, kind: number, kg: number) {
+/** Un rifiuto aspirato dalla gru è arrivato nella bocchetta: va nella pressa (crediti, balle, album, missioni, xp). */
+function craneGain(c: CraneSite, kind: number, kg: number, whole: boolean) {
   const t = TRASH[kind];
   const c0 = s.kg;
   G.earn(s, kg);
   const cr = s.kg - c0;
-  coop?.lift(kg, cr);
-  const st = c.st;
-  s.pressed[st.i] = (s.pressed[st.i] || 0) + kg;
-  stacks.set(st.i, s.pressed[st.i]);
-  const from = new THREE.Vector3(c.hx, groundY(c.hx, c.hz) + 1.8, c.hz);
-  for (let i = 0; i < Math.min(6, 1 + t.tier); i++) fx.bale(from, stacks.top(st.i, new THREE.Vector3()), 1);
-  c.press = 1;
-  dust(from, 1 + t.size * 0.5, 6);
-  sparks.burst(from, 14, 'metal', 1.2);
-  floatAt(c.hx, c.hz, '+' + fmtKg(cr) + ' crediti', true);
-  sfx.upgrade();
-  if (c !== craneOn && !c.auto) return;
+  c.acc += kg;
+  c.accC += cr;
+  c.got += kg;
+  s.pressed[c.st.i] = (s.pressed[c.st.i] || 0) + kg;
+  c.baleAcc += kg;
   const fn = s.fun;
   if (F.addXp(fn, kg)) levelUp();
+  for (const m of fn.missions) if (m.kind === 'kg') m.got += kg;
+  if (Math.random() < 0.35 || t.tier >= 3) sfx.hit(MAT[t.id], Math.min(6, t.tier), 0);
+  if (!whole) return;
   fn.counts[t.id] = (fn.counts[t.id] || 0) + 1;
   for (const m of fn.missions) {
-    if (m.kind === 'kg') m.got += kg;
     if (m.kind === 'kind' && m.ref === t.id) m.got++;
     if (m.kind === 'big' && t.tier >= 3) m.got++;
   }
   const first = !s.seen.includes(t.id);
   if (first) s.seen.push(t.id);
-  bigCard(t.name, kg, first);
-  if (t.tier >= 4) sfx.bigOne();
-  shake = Math.min(1, shake + 0.1 * Math.max(1, t.tier - 2));
-  buzz([30, 40, 60], 0);
-  save();
+  if (t.tier >= 4 || first) bigCard(t.name, t.kg, first);
+  if (t.tier >= 4) {
+    sfx.bigOne();
+    shake = Math.min(1, shake + 0.12 * (t.tier - 2));
+    buzz([25, 30, 40], 0);
+  }
 }
 function craneStatus(c: CraneSite) {
-  if (c.drop) return 'Nella pressa!';
-  if (c.load) {
-    c.m.hook.getWorldPosition(_cv);
-    const over = Math.hypot(_cv.x - c.hx, _cv.z - c.hz) < CRANE.HOPPER_R;
-    return `${TRASH[c.load.kind].name} agganciato · ` + (over ? `<b>sopra la pressa: ${hasPad ? 'MOLLA' : 'Spazio'}!</b>` : 'portalo sopra la pressa gialla');
-  }
-  if (c.ctl.mode !== 'idle') return 'Gancio in movimento…';
-  if (!c.cand) return `Porta il gancio sopra un rifiuto grosso · solleva fino a forza ${craneMax()}`;
-  const t = TRASH[c.cand.kind];
-  return c.candOk ? `<b>${t.name}</b> · ${fmtKg(t.kg)} · ${hasPad ? 'AGGANCIA' : 'Spazio'} per agganciare` : `<b>${t.name}</b>: troppo pesante, serve forza ${t.tier} (la gru arriva a ${craneMax()})`;
+  const key = hasPad ? 'ASPIRA' : 'tieni Spazio';
+  const low = c.ctl.h - c.ctl.hT < 1.2 && craneSuck;
+  if (low) return `<b>Aspira!</b> +${fmtKg(c.got)} nella pressa` + (c.heavy ? ` · ${c.heavy} troppo pesanti (oltre forza ${craneMax()})` : '');
+  return `Porta la bocchetta sui rifiuti e ${key} per calarla e aspirare · fino a forza ${craneMax()}` + (c.got ? ` · +${fmtKg(c.got)}` : '');
 }
 function stepCrane(c: CraneSite, dt: number) {
   const ctl = c.ctl;
+  const baseY = c.m.group.getWorldPosition(_cw).y;
+  c.m.hook.getWorldPosition(_cv);
+  const groundL = groundY(_cv.x, _cv.z) - baseY;
+  let sucking = false;
   // guidata da un altro giocatore (coop): segue le sue pose
   if (c.remote && now - c.remote.at < 3) {
     const R = c.remote;
@@ -409,109 +355,91 @@ function stepCrane(c: CraneSite, dt: number) {
     ctl.r += (R.r - ctl.r) * Math.min(1, dt * 6);
     ctl.h += (R.h - ctl.h) * Math.min(1, dt * 6);
     ctl.sw.multiplyScalar(Math.exp(-dt * 2));
-    if ((R.k >= 0) !== !!R.mesh || (R.mesh && R.mesh.userData.k !== R.k)) {
-      if (R.mesh) R.mesh.removeFromParent();
-      R.mesh = null;
-      if (R.k >= 0 && TRASH[R.k]) {
-        R.mesh = new THREE.Mesh(trashGeometry(TRASH[R.k].id), trashMaterial);
-        R.mesh.userData.k = R.k;
-        R.mesh.position.y = -0.25 - TRASH[R.k].size * 0.6;
-        c.m.hook.add(R.mesh);
-      }
+    poseCrane(c.m, ctl);
+    sucking = R.k > 0;
+  } else {
+    if (c.remote) c.remote = null;
+    let turn = 0, out = 0;
+    if (c === craneOn) {
+      if (keys.has('a') || keys.has('arrowleft')) turn += 1;
+      if (keys.has('d') || keys.has('arrowright')) turn -= 1;
+      if (keys.has('w') || keys.has('arrowup')) out += 1;
+      if (keys.has('s') || keys.has('arrowdown')) out -= 1;
+      turn -= joy.x;
+      out -= joy.y;
     }
-    return;
+    const want = c === craneOn && craneSuck;
+    // giù: la bocchetta si trascina a WORK_H dal terreno e lo segue; su: qualche metro sopra i cumuli
+    ctl.hT = groundL + (want ? CRANE.WORK_H : 8);
+    ctl.step(dt, turn * (want ? 0.6 : 1), out * (want ? 0.6 : 1));
+    poseCrane(c.m, ctl);
+    sucking = want && ctl.h - ctl.hT < 1.2;
   }
-  if (c.remote) {
-    if (c.remote.mesh) c.remote.mesh.removeFromParent();
-    c.remote = null;
-  }
-  let turn = 0, out = 0;
-  if (c === craneOn) {
-    if (keys.has('a') || keys.has('arrowleft')) turn += 1;
-    if (keys.has('d') || keys.has('arrowright')) turn -= 1;
-    if (keys.has('w') || keys.has('arrowup')) out += 1;
-    if (keys.has('s') || keys.has('arrowdown')) out -= 1;
-    turn -= joy.x;
-    out -= joy.y;
-  } else if (c.auto && c.load) {
-    // pilota automatico: verso la pressa, poi molla
-    const lx = CRANE.hopper[0] - CRANE.mast[0], lz = CRANE.hopper[1] - CRANE.mast[1];
-    let dy = Math.atan2(lx, lz) - ctl.yaw;
-    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    turn = Math.max(-1, Math.min(1, dy * 2));
-    out = Math.max(-1, Math.min(1, (Math.max(CRANE.REACH[0], Math.hypot(lx, lz)) - ctl.r) * 0.4));
-    c.m.hook.getWorldPosition(_cv);
-    if (ctl.mode === 'idle' && Math.hypot(_cv.x - c.hx, _cv.z - c.hz) < 1.5) releaseCrane(c);
-  } else if (c.auto) c.auto = false;
-  const ev = ctl.step(dt, turn, out, c.load ? Math.min(1, TRASH[c.load.kind].tier / 6) : 0);
-  poseCrane(c.m, ctl);
   c.m.hook.getWorldPosition(_cv);
-  if (ev === 'bottom' && !c.load) {
-    const it = c.cand;
-    if (it && c.candOk && !field.isRemoved(it.id)) grabCrane(c, it);
-    else if (it) {
-      toast(`${TRASH[it.kind].name}: troppo pesante per la gru (serve un attrezzo più forte).`);
-      sfx.tab();
-    } else dust(_v.set(_cv.x, groundY(_cv.x, _cv.z) + 0.05, _cv.z), 0.6, 3);
-  }
-  // rifiuto sotto il gancio (solo da forza 3 in su: per il resto c'è l'aspirapolvere)
-  if (c === craneOn && !c.load && ctl.mode === 'idle') {
-    let best: Item | null = null, bd = 1e9;
-    field.near(_cv.x, _cv.z, 4, (it) => {
+  // il risucchio: fortissimo, tanti pezzi insieme, anche gli ingombranti (fino a forza attrezzo + 2)
+  c.heavy = 0;
+  if (sucking && c === craneOn) {
+    const max = craneMax(), R = CRANE.SUCK_R;
+    let inFlight = 0;
+    for (const f of flyers) if (f.by === 'gru') inFlight++;
+    const cands: { it: Item; d: number }[] = [];
+    field.near(_cv.x, _cv.z, R + 2, (it) => {
       const t = TRASH[it.kind];
-      if (t.tier < 3) return;
-      const d = Math.hypot(it.x - _cv.x, it.z - _cv.z) - t.size;
-      if (d < 1.4 && d < bd) {
-        bd = d;
-        best = { ...it };
-      }
+      const d = Math.hypot(it.x - _cv.x, it.z - _cv.z) - t.size * 0.5;
+      if (d > R) return;
+      if (t.tier > max) return void c.heavy++;
+      cands.push({ it: { ...it }, d });
     });
-    c.cand = best;
-    c.candOk = !!best && TRASH[(best as Item).kind].tier <= craneMax();
-  } else if (!c.load && ctl.mode === 'idle') c.cand = null;
-  // anello a terra sotto il gancio
-  const ringOn = c === craneOn && !c.load && !c.drop;
+    cands.sort((a, b) => a.d - b.d);
+    const mouth = craneMouth(c);
+    for (const { it } of cands) {
+      if (inFlight >= 24) break;
+      launch(it, 'gru', mouth, 3000, R, max, c);
+      inFlight++;
+    }
+    // vortice di polvere sotto
+    if (Math.random() < dt * 14) dust(_v.set(_cv.x + (Math.random() - 0.5) * R * 1.4, groundY(_cv.x, _cv.z) + 0.1, _cv.z + (Math.random() - 0.5) * R * 1.4), 0.5, 1);
+    if (Math.random() < dt * 3) buzz(6);
+  }
+  // anello a terra: quanto aspira
+  const ringOn = c === craneOn;
   c.m.ring.visible = ringOn;
   if (ringOn) {
     c.m.ring.position.set(_cv.x, groundY(_cv.x, _cv.z) + 0.12, _cv.z);
-    c.m.ringMat.color.setHex(!c.cand ? 0xffffff : c.candOk ? 0x5cff8a : 0xff4a3a);
-    const sc = c.cand ? Math.max(1, TRASH[c.cand.kind].size * 1.1) : 1;
-    c.m.ring.scale.setScalar(sc * (1 + Math.sin(now * 6) * 0.05));
+    c.m.ringMat.color.setHex(sucking ? 0xffb347 : 0xffffff);
+    c.m.ringMat.opacity = sucking ? 0.75 : 0.35;
+    c.m.ring.scale.setScalar(CRANE.SUCK_R * (1 + Math.sin(now * (sucking ? 14 : 4)) * 0.03));
   }
-  c.m.magGlow.emissiveIntensity = c.load ? 1.6 + Math.sin(now * 8) * 0.3 : ctl.mode === 'down' ? 0.8 : 0;
-  c.hop.glowMat.opacity = c.load ? 0.35 + Math.sin(now * 5) * 0.25 : 0;
-  // caduta nella pressa, poi il piatto schiaccia
-  if (c.drop) {
-    const d = c.drop;
-    d.t += dt;
-    const floor = groundY(c.hx, c.hz) + 0.8;
-    if (d.mesh.position.y > floor) {
-      d.vy -= 18 * dt;
-      d.mesh.position.y = Math.max(floor, d.mesh.position.y + d.vy * dt);
-      d.mesh.position.x += (c.hx - d.mesh.position.x) * Math.min(1, dt * 4);
-      d.mesh.position.z += (c.hz - d.mesh.position.z) * Math.min(1, dt * 4);
-    } else {
-      d.mesh.scale.y *= Math.exp(-dt * 9);
-      d.mesh.scale.x *= Math.exp(-dt * 2);
-      d.mesh.scale.z *= Math.exp(-dt * 2);
-      if (d.mesh.scale.y < 0.05 * d.mesh.scale.x || d.t > 3) {
-        d.mesh.removeFromParent();
-        c.drop = null;
-        deliverCrane(c, d.kind, d.kg);
-      }
-    }
+  c.m.suckGlow.emissiveIntensity = sucking ? 2 + Math.sin(now * 20) * 0.6 : 0;
+  c.hop.glowMat.opacity = sucking ? 0.3 + Math.sin(now * 6) * 0.2 : 0;
+  // balle dalla pressa alla pila, a ritmo di quanto arriva; crediti alla cassa comune a pacchetti
+  if (c.baleAcc > 0 && now - c.sentAt > 0.35) {
+    const st = c.st;
+    stacks.set(st.i, s.pressed[st.i]);
+    const from = new THREE.Vector3(c.hx, groundY(c.hx, c.hz) + 1.8, c.hz);
+    fx.bale(from, stacks.top(st.i, new THREE.Vector3()), 1);
+    c.press = 1;
+    c.baleAcc = 0;
+    c.sentAt = now;
   }
-  c.press = Math.max(0, c.press - dt * 1.5);
-  c.hop.plateTop.position.y = 0.45 + Math.sin(c.press * Math.PI) * 0.9;
+  if (c.acc > 0 && (c !== craneOn || now - craneSentAt > 1)) {
+    coop?.lift(c.acc, c.accC);
+    if (c.acc > 50) floatAt(c.hx, c.hz, '+' + fmtKg(c.accC) + ' crediti', c.acc > 500);
+    c.acc = c.accC = 0;
+    if (c === craneOn) craneSentAt = now;
+  }
+  c.press = Math.max(0, c.press - dt * 2.5);
+  c.hop.plateTop.position.y = 0.45 + Math.sin(c.press * Math.PI) * 0.7;
 }
+let cranePoseAt = 0;
 function updateCranes(dt: number) {
   let best: CraneSite | null = null, bd = 1e9;
   for (const c of cranes) {
     const md = Math.abs(c.st.x - P.x) + Math.abs(c.st.z - P.z);
-    // da lontano restano pilone e braccio (punto di riferimento): pedana, pressa, gancio e cavo solo da vicino
+    // da lontano restano pilone e braccio (punto di riferimento): pedana, pressa, bocchetta e tubo solo da vicino
     const near = md < 140 || c === craneOn;
     if (c.pad.group.visible !== near) c.pad.group.visible = c.hop.group.visible = c.m.hook.visible = c.m.cable.visible = c.m.trolley.visible = near;
-    if (md < 180 || c === craneOn || c.auto || c.drop || c.remote) stepCrane(c, dt);
+    if (md < 180 || c === craneOn || c.remote || c.acc > 0) stepCrane(c, dt);
     const d = Math.hypot(c.px - P.x, c.pz - P.z);
     if (d < bd) {
       bd = d;
@@ -524,10 +452,9 @@ function updateCranes(dt: number) {
     c.m.hook.getWorldPosition(_cv);
     Object.assign(craneView, { mx: c.mx, mz: c.mz, hx: _cv.x, hz: _cv.z });
     $('craneStatus').innerHTML = craneStatus(c);
-    $('suckBtn').textContent = c.load ? 'MOLLA' : 'AGGANCIA';
-    if (coop && now - craneSentAt > 0.12) {
-      craneSentAt = now;
-      coop.crane({ c: c.st.i, y: c.ctl.yaw, r: c.ctl.r, h: c.ctl.h, k: c.load ? c.load.kind : -1 });
+    if (coop && now - cranePoseAt > 0.12) {
+      cranePoseAt = now;
+      coop.crane({ c: c.st.i, y: c.ctl.yaw, r: c.ctl.r, h: c.ctl.h, k: craneSuck ? 1 : 0 });
     }
     if (bd > CRANE.PAD_R + 1.5) exitCrane(); // spinto via (non dovrebbe succedere)
     return;
@@ -542,12 +469,12 @@ function updateCranes(dt: number) {
     }
   } else if (bd > CRANE.PAD_R + 0.6) craneIn = false;
 }
-/** Coop: un altro giocatore guida una gru (c = isola; k = tipo del carico o -1). */
+/** Coop: un altro giocatore guida una gru (c = isola, -1 = l'ha lasciata; k = 1 se aspira). */
 function remoteCrane(pid: string, nick: string, m: { c: number; y: number; r: number; h: number; k: number }) {
   for (const c of cranes) if (c.remote?.pid === pid && c.st.i !== m.c) c.remote.at = -1e9; // ha lasciato quella di prima
   const c = cranes.find((x) => x.st.i === m.c);
   if (!c || c === craneOn) return;
-  c.remote = { ...(c.remote ?? { mesh: null }), pid, nick, at: now, y: m.y, r: m.r, h: m.h, k: m.k };
+  c.remote = { pid, nick, at: now, y: m.y, r: m.r, h: m.h, k: m.k };
 }
 function nearestBench() {
   let best = benches[0], bd = 1e9;
@@ -692,11 +619,11 @@ addEventListener('keydown', (e) => {
     if (shopKey(k, e.repeat)) e.preventDefault();
     return;
   }
-  // alla gru: WASD/frecce la muovono (updateCranes), Spazio aggancia e molla, Esc esce
+  // alla gru: WASD/frecce la muovono (updateCranes), Spazio tenuto la cala e aspira, Esc esce
   if (craneOn) {
     keys.add(k);
     if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
-    if (k === ' ' && !e.repeat) craneAct();
+    if (k === ' ') craneSuck = true; // tenuto: la bocchetta scende e aspira
     if (k === 'escape' || k === 'b' || k === 'tab') {
       e.preventDefault();
       exitCrane();
@@ -724,7 +651,7 @@ $('craneExit').addEventListener('click', () => exitCrane());
 addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
   keys.delete(k);
-  if (k === ' ') keySuck = false;
+  if (k === ' ') keySuck = craneSuck = false;
 });
 addEventListener('blur', () => {
   keys.clear();
@@ -797,7 +724,11 @@ if (hasPad) {
   sb.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     initAudio();
-    if (craneOn) return craneAct(); // alla gru il bottone aggancia e molla
+    if (craneOn) {
+      craneSuck = !craneSuck; // alla gru: giù e aspira / su
+      sb.setAttribute('aria-pressed', String(craneSuck));
+      return;
+    }
     padSuck = !padSuck;
     sb.setAttribute('aria-pressed', String(padSuck));
   });
@@ -882,7 +813,7 @@ const daily = createDaily({
 });
 
 // ---------- volo dei rifiuti verso il bocchettone ----------
-type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo | 'net'; id: number; free: boolean; dustT: number; broken?: number }; // 'net' = raccolto da un altro giocatore (multiplayer)
+type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo | 'net' | 'gru'; crane?: CraneSite; id: number; free: boolean; dustT: number; broken?: number }; // 'net' = raccolto da un altro giocatore (multiplayer)
 
 // ---------- vibrazione (solo telefono) ----------
 let buzzAt = 0;
@@ -930,11 +861,11 @@ function drawFlyers() {
   }
 }
 const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
-function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number, toolTier = 6) {
+function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: number, radius: number, toolTier = 6, crane?: CraneSite) {
   const t = TRASH[it.kind];
   view.matrix(it, _m4);
   // multiplayer: il raccolto va anche agli altri (tranne quelli arrivati da loro)
-  if (!(coop ? coop.removeAs(by === 'me' ? 'p' : by === 'net' ? '' : 'r', it) : field.remove(it.id, it))) return;
+  if (!(coop ? coop.removeAs(by === 'me' || by === 'gru' ? 'p' : by === 'net' ? '' : 'r', it) : field.remove(it.id, it))) return;
   view.hide(it.id);
   if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
   const m = getMesh(it.kind);
@@ -947,7 +878,7 @@ function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: num
     free: false, dustT: 0,
     mesh: m, kind: it.kind, kg: t.kg, t: 0, pull: Math.max(minPull, Math.min(4, t.kg / Math.max(0.01, pullKgS)) * (t.tier <= 1 ? 0 : 1)), dur: (0.28 + 0.4 * Math.min(1, d / Math.max(2, radius)) + t.tier * 0.06) * (t.tier === 0 ? 0.7 : 1),
     from: m.position.clone(), to, spin: new THREE.Vector3(hash(it.id, 90) - 0.5, hash(it.id, 91) - 0.5, hash(it.id, 92) - 0.5).multiplyScalar(14 / (1 + t.tier)),
-    q0: m.quaternion.clone(), s0: m.scale.x, by, id: it.id,
+    q0: m.quaternion.clone(), s0: m.scale.x, by, id: it.id, crane,
   });
   if (t.tier >= 3 || flyers.length < 25) dust(m.position, 0.4 + t.size * 0.8, 3);
 }
@@ -1228,6 +1159,7 @@ function arrive(f: Flyer, part?: { kg: number; last: boolean }) {
   const t = TRASH[f.kind];
   const kg = part ? part.kg : f.kg;
   const whole = !part || part.last;
+  if (f.by === 'gru') return void (f.crane && craneGain(f.crane, f.kind, kg, whole)); // dalla gru dritto nella pressa
   if (f.by === 'me') G.stash(s, kg);
   else if (f.by !== 'net') earnBots(kg);
   const nz = f.to();
@@ -3393,5 +3325,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, cranes, enterCrane, exitCrane, craneAct, TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, cranes, enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };
