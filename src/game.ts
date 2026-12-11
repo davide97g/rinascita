@@ -62,7 +62,7 @@ export function fresh(): State {
  */
 /** Versione della disposizione dei rifiuti (field.ts): 2 = cumuli su montagnole (2026-12-11). I salvataggi con un'altra
  * versione tengono crediti, attrezzi, livelli e album, ma il mondo riparte sporco (gli id non indicano più gli stessi pezzi). */
-export const FIELD_V = 2;
+export const FIELD_V = 3; // 3: piazzole delle isole spianate (cambia l'acqua e quindi le celle)
 export function migrate(s: State) {
   if (s.fieldV !== FIELD_V) {
     s.fieldV = FIELD_V;

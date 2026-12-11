@@ -2,6 +2,7 @@
 // Instanced, a chunk attorno alla camera come i rifiuti; il vento li fa ondeggiare nel vertex shader.
 import * as THREE from 'three';
 import { CELL, HALF, N, hash, type Field } from './field';
+import { STATIONS } from './data';
 import { groundY } from './terrain';
 import { PI, bake, cone, cyl, part, sphere } from './models/kit';
 import { treeVariants } from './models/trees';
@@ -170,6 +171,11 @@ export function createNature(field: Field, low: boolean) {
     insts.push(o);
     if (!setInst(o)) growing.add(o);
   }
+  // piazzole delle isole ecologiche (isola, officina, pila di balle): niente alberi né cespugli
+  const padCells = new Set<number>();
+  for (const st of STATIONS)
+    for (let dz = -16; dz <= 16; dz += CELL)
+      for (let dx = -16; dx <= 16; dx += CELL) if (Math.hypot(dx, dz) <= 16) padCells.add(Math.floor((st.z + dz + HALF) / CELL) * N + Math.floor((st.x + dx + HALF) / CELL));
   function build(key: number, far: boolean) {
     const ci = key % PER, cj = Math.floor(key / PER);
     const insts: Inst[] = [];
@@ -181,7 +187,8 @@ export function createNature(field: Field, low: boolean) {
         const dHome = Math.hypot(x0 + 2, z0 + 2);
         // alberi e cespugli (anche lontano)
         const ht = hash(c, 501);
-        if (dHome > 12 && ht < 0.035) add(insts, pickTree(c), x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.75 + hash(c, 506) * 0.5, c, 0.88 + hash(c, 511) * 0.27);
+        if (padCells.has(c)) { /* piazzola dell'isola (officina, balle): solo erba */ }
+        else if (dHome > 12 && ht < 0.035) add(insts, pickTree(c), x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.75 + hash(c, 506) * 0.5, c, 0.88 + hash(c, 511) * 0.27);
         else if (ht < 0.09) add(insts, 4, x0 + hash(c, 507) * 4, z0 + hash(c, 508) * 4, hash(c, 509) * 6.28, 0.7 + hash(c, 510) * 0.6, c);
         if (far) continue;
         const nt = Math.round((low ? 3 : 6) * activeTheme().tufts); // meno ciuffi nella neve e nel deserto

@@ -84,14 +84,43 @@ export function zoneAt(x: number, z: number): number {
   return -1;
 }
 /** Altezza del terreno: colline dolci, cumuli dove c'era la discarica, piatto vicino al rifugio. */
+/** Altezza del terreno, con le piazzole delle isole ecologiche spianate (isola, officina e pila di balle sopra: niente
+ * pezzi sospesi sul pendio). */
 export function heightAt(x: number, z: number): number {
+  const h = rawHeight(x, z);
+  const pads = stationPads();
+  let best = -1, bd = PAD_OUT;
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    if (Math.abs(p.x - x) > PAD_OUT || Math.abs(p.z - z) > PAD_OUT) continue;
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  if (best < 0) return h;
+  const k = Math.min(1, Math.max(0, (PAD_OUT - bd) / (PAD_OUT - PAD_IN)));
+  return h + (pads[best].y - h) * k * k * (3 - 2 * k);
+}
+const PAD_IN = 13.5, PAD_OUT = 24; // piatto fino a 13,5 m dal centro (officina e balle comprese), raccordo fino a 24
+const pads = { salt: NaN, shape: null as unknown, list: [] as { x: number; z: number; y: number }[] };
+function stationPads() {
+  if (pads.salt !== world.salt || pads.shape !== world.shape) {
+    pads.salt = world.salt;
+    pads.shape = world.shape;
+    pads.list = STATIONS.map((st) => ({ x: st.x, z: st.z, y: rawHeight(st.x, st.z) }));
+  }
+  return pads.list;
+}
+function rawHeight(x: number, z: number): number {
   const d = Math.hypot(x, z);
   const flat = Math.min(1, Math.max(0, (d - 18) / 50));
   const hills = (fbm(x * 0.004, z * 0.004, 3, 4) - 0.5) * 34;
   // più lontano dal rifugio, montagnole di scarti più alte
   const mounds = Math.pow(fbm(x * 0.022, z * 0.022, 5, 3), 2.2) * 9 * (1 + 0.7 * Math.min(1, Math.max(0, (d - 45) / 160)));
   const coast = d > 700 ? -Math.pow((d - 700) / 60, 2) * 4 : 0;
-  const h = Math.max(0.4, (hills + mounds) * flat + 0.4) + siteBump(x, z) + coast;
+  const h = Math.max(0.4, (hills + mounds) * flat + 0.4) + siteBump(x, z) * Math.min(1, Math.max(0, (d - 14) / 16)) + coast; // vicino al rifugio niente montagnole
   return world.shape ? world.shape(x, z, h) : h;
 }
 // ---------- cumuli: punti fissi per zona dove la roba è ammucchiata, su una montagnola di terra ----------
