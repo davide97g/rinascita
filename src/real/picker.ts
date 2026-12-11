@@ -27,7 +27,14 @@ function style() {
   const st = document.createElement('style');
   st.textContent = `
 .it-pick { position: fixed; inset: 0; z-index: 28; display: grid; grid-template-columns: minmax(0, 1fr) min(380px, 100%); background: #0f1218f2; color: var(--ink); }
-.it-pick canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+.it-map { position: relative; min-height: 0; }
+.it-pick canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.it-pick canvas.drag { cursor: grabbing; }
+.it-zoom { position: absolute; right: 12px; bottom: 12px; display: grid; gap: 6px; }
+.it-zoom button { width: 44px; height: 44px; border-radius: 3px; border: 1px solid var(--edge); background: #0d0b08e6; color: var(--ink); font: 800 22px/1 var(--body); }
+.it-zoom button.it-all { font: 700 10px var(--mono); }
+.it-hint { position: absolute; left: 12px; bottom: 12px; font: 600 11px var(--mono); color: var(--ink-2); background: #0f1218d9; padding: 4px 7px; border-radius: 3px; pointer-events: none; }
+.it-card .go:disabled { background: #2a2d34; color: #9aa1b0; border-color: #3a3d45; box-shadow: none; cursor: not-allowed; }
 .it-side { border-left: 1px solid var(--line); padding: 16px; display: grid; align-content: start; gap: 12px; overflow: auto; background: var(--paper-2); }
 .it-side h2 { margin: 0; font: 900 34px/1 var(--head); text-transform: uppercase; letter-spacing: .05em; }
 .it-side p { margin: 0; font: 600 13px var(--body); color: var(--ink-2); }
@@ -55,7 +62,9 @@ export async function pickPlace(o: { done: RealPlace[]; here?: RealPlace | null;
   el.className = 'it-pick';
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'true');
-  el.innerHTML = `<canvas aria-label="Mappa d'Italia"></canvas><div class="it-side">
+  el.innerHTML = `<div class="it-map"><canvas aria-label="Mappa d'Italia"></canvas>
+    <div class="it-zoom"><button class="zin" aria-label="Avvicina">+</button><button class="zout" aria-label="Allontana">−</button><button class="it-all" aria-label="Tutta l'Italia">ITALIA</button></div>
+    <div class="it-hint">rotella o pizzico per lo zoom · trascina per spostarti</div></div><div class="it-side">
     <h2></h2><p class="lead"></p>
     <input type="search" placeholder="Cerca un posto: Vicenza, Matera, Bosa…" aria-label="Cerca un posto" autocomplete="off" />
     <div class="it-sug" role="listbox"></div>
@@ -76,34 +85,81 @@ export async function pickPlace(o: { done: RealPlace[]; here?: RealPlace | null;
   // proiezione: equirettangolare corretta per la latitudine media, Italia centrata
   const B = { lat0: 35.4, lat1: 47.2, lon0: 6.5, lon1: 18.8 }, kx = Math.cos((41.5 * Math.PI) / 180);
   let sc = 1, ox = 0, oy = 0;
+  // vista: zoom Z e spostamento (pixel del canvas) sopra la proiezione di base
+  let Z = 1, panX = 0, panY = 0;
   const fit = () => {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+    const ow = cv.width || 1;
     cv.width = Math.round(r.width * dpr);
     cv.height = Math.round(r.height * dpr);
     const w = (B.lon1 - B.lon0) * kx, h = B.lat1 - B.lat0;
     sc = Math.min(cv.width / w, cv.height / h) * 0.94;
     ox = (cv.width - w * sc) / 2;
     oy = (cv.height - h * sc) / 2;
+    panX *= cv.width / ow;
+    panY *= cv.width / ow;
   };
-  const toX = (lon: number) => ox + (lon - B.lon0) * kx * sc, toY = (lat: number) => oy + (B.lat1 - lat) * sc;
+  const toX = (lon: number) => (ox + (lon - B.lon0) * kx * sc) * Z + panX, toY = (lat: number) => (oy + (B.lat1 - lat) * sc) * Z + panY;
+  const ZMAX = 90;
+  /** Zoom di un fattore f attorno al punto (mx, my) del canvas. */
+  const zoomAt = (f: number, mx: number, my: number) => {
+    const z1 = Math.min(ZMAX, Math.max(1, Z * f));
+    panX = mx - ((mx - panX) * z1) / Z;
+    panY = my - ((my - panY) * z1) / Z;
+    Z = z1;
+    if (Z === 1) (panX = 0), (panY = 0);
+    draw();
+  };
+  /** Centra un posto con almeno lo zoom z. */
+  const focus = (lat: number, lon: number, z: number) => {
+    Z = Math.max(Z, z);
+    panX = 0;
+    panY = 0;
+    panX = cv.width / 2 - toX(lon);
+    panY = cv.height / 2 - toY(lat);
+    draw();
+  };
   let sel: Row | null = null;
   const isDone = (r: { lat: number; lon: number }) => o.done.some((d) => km(d, r) < 1);
   function draw() {
     g.fillStyle = '#0f1218';
     g.fillRect(0, 0, cv.width, cv.height);
-    const s = Math.max(1, sc / 120);
+    const s = Math.max(1, sc / 120), zs = 1 + Math.log2(Z) * 0.55; // i puntini crescono un po' con lo zoom
+    const W = cv.width, H = cv.height;
     // raggi delle zone sbloccate
     g.fillStyle = '#f2b13c14';
     for (const d of o.done) {
       g.beginPath();
-      g.arc(toX(d.lon), toY(d.lat), (RANGE / 110.57) * sc, 0, Math.PI * 2);
+      g.arc(toX(d.lon), toY(d.lat), (RANGE / 110.57) * sc * Z, 0, Math.PI * 2);
       g.fill();
     }
+    // nomi: con lo zoom compaiono città, poi paesi, poi frazioni (senza sovrapporsi)
+    const labels: [string, number, number, boolean][] = [];
     for (const r of list) {
+      const x = toX(r[2]), y = toY(r[1]);
+      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
       const ok = reachable({ lat: r[1], lon: r[2] }, o.done);
       g.fillStyle = ok ? (r[3] === 0 ? '#ffd27a' : '#c9973a') : r[3] === 0 ? '#9aa1b0' : '#4a5060';
-      const d = (r[3] === 0 ? 2.6 : r[3] === 1 ? 1.5 : 1) * s;
-      g.fillRect(toX(r[2]) - d / 2, toY(r[1]) - d / 2, d, d);
+      const d = (r[3] === 0 ? 2.6 : r[3] === 1 ? 1.5 : 1) * s * zs;
+      g.fillRect(x - d / 2, y - d / 2, d, d);
+      if ((r[3] === 0 && Z >= 2.5) || (r[3] === 1 && Z >= 7) || (r[3] === 2 && Z >= 22)) labels.push([r[0], x, y, ok]);
+    }
+    if (labels.length) {
+      const fs = Math.round(12 * s);
+      g.font = `700 ${fs}px Barlow, sans-serif`;
+      g.lineWidth = 3 * s;
+      g.strokeStyle = '#0f1218';
+      const taken: number[][] = [];
+      let n = 0;
+      for (const [name, x, y, ok] of labels) {
+        const w = g.measureText(name).width, x0 = x + 5 * s, y0 = y - fs / 2;
+        if (taken.some((t) => x0 < t[2] && x0 + w > t[0] && y0 < t[3] && y0 + fs > t[1])) continue;
+        taken.push([x0 - 2, y0 - 2, x0 + w + 2, y0 + fs + 2]);
+        g.fillStyle = ok ? '#f6e2b0' : '#8d93a1';
+        g.strokeText(name, x0, y + fs * 0.35);
+        g.fillText(name, x0, y + fs * 0.35);
+        if (++n > 260) break;
+      }
     }
     for (const d of o.done) {
       g.fillStyle = '#8fd46a';
@@ -146,6 +202,7 @@ export async function pickPlace(o: { done: RealPlace[]; here?: RealPlace | null;
     const ok = reachable({ lat: r[1], lon: r[2] }, o.done), already = isDone({ lat: r[1], lon: r[2] });
     $('h3').textContent = r[0];
     const near = o.done.length ? Math.min(...o.done.map((d) => km(d, { lat: r[1], lon: r[2] }))) : 0;
+    if (Z < 8) focus(r[1], r[2], 8);
     $('.why').textContent = `${KIND[r[3]]} · ${r[1].toFixed(3)}, ${r[2].toFixed(3)}` + (o.done.length ? ` · ${Math.round(near)} km dal posto pulito più vicino` : '') + (already ? ' · già pulito' : '');
     const go = $<HTMLButtonElement>('.go');
     go.disabled = !ok || already;
@@ -181,15 +238,78 @@ export async function pickPlace(o: { done: RealPlace[]; here?: RealPlace | null;
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') (sug.querySelector('button') as HTMLButtonElement | null)?.click();
   });
-  cv.addEventListener('pointerdown', (e) => {
+  const at = (e: { clientX: number; clientY: number }) => {
     const r = cv.getBoundingClientRect(), dpr = cv.width / r.width;
-    const x = (e.clientX - r.left) * dpr, y = (e.clientY - r.top) * dpr;
+    return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr, dpr];
+  };
+  function pick(x: number, y: number, dpr: number) {
     let best: Row | null = null, bd = 18 * dpr;
     for (const p of list) {
       const d = Math.hypot(toX(p[2]) - x, toY(p[1]) - y) * (p[3] === 0 ? 0.6 : p[3] === 1 ? 0.8 : 1); // le città vincono
       if (d < bd) (bd = d), (best = p);
     }
     if (best) select(best);
+  }
+  // trascina per spostarsi, pizzico per lo zoom, tocco breve per scegliere
+  const ptr = new Map<number, [number, number]>();
+  let moved = 0, pinch = 0;
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId);
+    const [x, y] = at(e);
+    ptr.set(e.pointerId, [x, y]);
+    if (ptr.size === 1) moved = 0;
+    if (ptr.size === 2) {
+      const [a, b] = [...ptr.values()];
+      pinch = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      moved = 99;
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const old = ptr.get(e.pointerId);
+    if (!old) return;
+    const [x, y] = at(e);
+    ptr.set(e.pointerId, [x, y]);
+    if (ptr.size === 1) {
+      moved += Math.hypot(x - old[0], y - old[1]);
+      if (moved > 6) {
+        cv.classList.add('drag');
+        panX += x - old[0];
+        panY += y - old[1];
+        draw();
+      }
+    } else if (ptr.size === 2) {
+      const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch > 0) zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      pinch = d;
+    }
+  });
+  const up = (e: PointerEvent) => {
+    if (!ptr.has(e.pointerId)) return;
+    ptr.delete(e.pointerId);
+    cv.classList.remove('drag');
+    if (ptr.size === 0 && moved <= 6 && e.type === 'pointerup') {
+      const [x, y, dpr] = at(e);
+      pick(x, y, dpr);
+    }
+    if (ptr.size < 2) pinch = 0;
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const [x, y] = at(e);
+    zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0018)), x, y);
+  }, { passive: false });
+  cv.addEventListener('dblclick', (e) => {
+    const [x, y] = at(e);
+    zoomAt(2.5, x, y);
+  });
+  $('.zin').addEventListener('click', () => zoomAt(2, cv.width / 2, cv.height / 2));
+  $('.zout').addEventListener('click', () => zoomAt(0.5, cv.width / 2, cv.height / 2));
+  $('.it-all').addEventListener('click', () => {
+    Z = 1;
+    panX = panY = 0;
+    draw();
   });
   $('.cancel').addEventListener('click', () => close(null));
   el.addEventListener('keydown', (e) => {
@@ -202,6 +322,8 @@ export async function pickPlace(o: { done: RealPlace[]; here?: RealPlace | null;
   addEventListener('resize', onResize);
   requestAnimationFrame(() => {
     fit();
+    if (o.here) focus(o.here.lat, o.here.lon, 5); // si parte guardando dove si è (e il raggio dei vicini)
+    else if (o.done.length) focus(o.done[o.done.length - 1].lat, o.done[o.done.length - 1].lon, 5);
     draw();
     input.focus();
   });

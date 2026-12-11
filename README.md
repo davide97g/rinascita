@@ -162,6 +162,16 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   disegnate nello shader, tetti in coppi), zone con i nomi delle piazze e dei quartieri, luoghi da esplorare dai
   monumenti, chiese e parchi del posto. Gli edifici bloccano il passo, tranne attorno al rifugio e alle isole
   ecologiche. Oltre 700 m il posto finisce in mare.
+  - Niente di inventato: il server sposta il centro nello spazio aperto vero più vicino (piazza, parco, piazzale)
+    per il rifugio, le isole ecologiche vanno nello slargo vero più vicino al loro posto, quindi tutti gli edifici
+    restano in piedi. Collisioni sulla sagoma vera di ogni edificio (muri e cortili), la camera si avvicina a Bidino
+    quando un palazzo le sta davanti. Rilievo vero fino a 90 m di dislivello (oltre si schiaccia). Zone e luoghi da
+    esplorare hanno solo nomi veri: se una zona non ha posti con un nome, non ne ha.
+  - Cartelli delle vie (`src/real/signs.ts`): i nomi veri delle strade, ai due capi di ogni via e ogni ~120 m;
+    targa sul muro del palazzo d'angolo quando c'è, altrimenti su un palo. Le scritte si disegnano solo sui 40
+    cartelli più vicini.
+  - La mappa d'Italia si zooma (rotella, pizzico, doppio clic, bottoni + − e "Italia") e si trascina; con lo zoom
+    compaiono i nomi di città, paesi e frazioni.
   - Il pacchetto del posto lo prepara il server (`GET /coop/luogo?lat&lon&name`, `src/real/serve.ts` buildato in
     `../../videogiochi/coop/luoghi.js` con `bun run luoghi`): legge le tile vettoriali OpenMapTiles di tutta Italia
     (`italy.pmtiles`, 1,6 GB, quello del mini PC in `~/atlante/tiles/`) e il rilievo Terrarium di AWS, ~0,8 s la

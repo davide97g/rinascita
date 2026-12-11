@@ -42,9 +42,11 @@ import { createBeforeAfter } from './beforeAfter';
 import { createShare } from './share';
 import { createTutorial } from './tutorial';
 import { camAim, createSurprises } from './events'; // eventi a sorpresa e boss di zona
+import { buildingTop, keepOut, openGround, wallNear } from './worlds';
 import { PRESTIGE_AT, activePlace, hereName, italyNext, nextName, activeWorld, applyPlace, applyWorld, collide, placeBuildings, prestigeMult, travelState, worldName } from './worlds';
 import { fetchPlace, luogoParam, placeParam } from './real/client';
 import { createBuildings } from './real/buildings';
+import { createSigns, layoutSigns } from './real/signs';
 import { pickPlace } from './real/picker';
 import { placeId, type PlaceData } from './real/place';
 import { applySky, createScenery } from './scenery';
@@ -190,6 +192,12 @@ const motes = createMotes(low);
 scene.add(motes.points);
 scene.add(createScenery()); // lampioni, casolari, palazzi, pini… del tema (src/scenery.ts)
 if (activePlace()) scene.add(createBuildings(placeBuildings(), groundY)); // luogo vero: gli edifici di OpenStreetMap
+// luogo vero: i cartelli delle vie coi nomi veri, sul muro dell'angolo o su un palo
+let camWall = 1; // luogo vero: quanto la camera è avvicinata da un palazzo in mezzo (1 = per niente)
+const streetSigns = activePlace()
+  ? createSigns(layoutSigns(activePlace()!.st ?? [], { groundY, wallNear, open: openGround, keepOut: (x, z) => keepOut(x, z, 1) }))
+  : null;
+if (streetSigns) scene.add(streetSigns.root);
 const view = createTrashView(field, low);
 scene.add(view.root);
 const nature = createNature(field, low);
@@ -2032,6 +2040,20 @@ function updateCamera(dt: number) {
   if (camera.position.y < gy) camera.position.y = gy;
   // la camera bassa dell'apertura non entra nel rifugio (casetta 5,6 × 4 m, alta ~3,5): passa sopra il tetto
   if (Math.abs(camera.position.x) < 3.2 && camera.position.z > -4.4 && camera.position.z < 0.4) camera.position.y = Math.max(camera.position.y, groundY(0, 0) + 4);
+  if (activePlace()) {
+    // luogo vero: se un palazzo sta tra Bidino e la camera, la camera si avvicina (veloce) e poi torna (piano)
+    let hit = 1;
+    const c = camera.position, tg = cam.target;
+    for (let k = 2; k <= 16; k++) {
+      const t = k / 16, x = tg.x + (c.x - tg.x) * t, y = tg.y + (c.y - tg.y) * t, z = tg.z + (c.z - tg.z) * t;
+      if (y < buildingTop(x, z) + 0.6) {
+        hit = Math.max(0.14, t - 0.1);
+        break;
+      }
+    }
+    camWall = hit < camWall ? hit : camWall + (hit - camWall) * Math.min(1, dt * 1.5);
+    if (camWall < 0.999) c.set(tg.x + (c.x - tg.x) * camWall, tg.y + (c.y - tg.y) * camWall, tg.z + (c.z - tg.z) * camWall);
+  }
   if (shake > 0.001) {
     camera.position.x += (Math.random() - 0.5) * shake * 0.3;
     camera.position.y += (Math.random() - 0.5) * shake * 0.3;
@@ -3212,6 +3234,7 @@ function frame(t: number) {
     towerFloors = f;
   }
   motes.update(camera.position, now, haze.amount, (scene.fog as THREE.Fog).color, renderer.getPixelRatio());
+  streetSigns?.update(P.x, P.z, dt);
   backdrop.update(haze.amount, SUN_DIR);
   updateLook(SUN_DIR, camera, Math.min(1, sun.intensity / 3.2) * (1 - haze.amount * 0.3)); // scintille e riflessi dei rifiuti (src/trashLook.ts)
   setNight(dn.state.night); // grilli e gufo
@@ -3587,5 +3610,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, startFinale, fireworks, frags, sparks, stacks, tower, abil, benches, cranes, get explore() { return explore; }, openTab: (t: Tab) => ((tab = t), openShop()), enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, get signs() { return streetSigns; }, startFinale, fireworks, frags, sparks, stacks, tower, abil, benches, cranes, get explore() { return explore; }, openTab: (t: Tab) => ((tab = t), openShop()), enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

@@ -62,10 +62,9 @@ export function layout(): { places: Place[]; chests: Chest[] } {
         places.push({ i: places.length, zone, name: sp.name, x: at[0], z: at[1] });
         got++;
       }
-      if (got >= 3) continue;
+      continue; // solo posti veri: se una zona non ne ha, niente nomi inventati
     }
     NAMES[zone].forEach((name, k) => {
-      if (real && places.filter((p) => p.zone === zone).length >= 3) return;
       for (let t = 0; t < 40; t++) {
         const a = ((k + 0.2 + hash(zone * 31 + k, 700 + t) * 0.6) / NAMES[zone].length) * Math.PI * 2 + zone * 1.1;
         const r = r0 + 22 + hash(zone * 31 + k, 800 + t) * (r1 - r0 - 44);

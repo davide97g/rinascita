@@ -3,8 +3,8 @@
 // dei rifiuti. Niente three qui: lo usano anche field, sim e game. Il 3D dello scenario è in src/scenery.ts.
 // Mondo n: tema THEMES[n % 4], seme (salt) diverso per ogni n (0 = il mondo di sempre, salvataggi vecchi validi).
 import { STATIONS, TRASH, ZONES } from './data';
-import { CELL, HALF, N, cellOf, fbm, hash, heightAt, world, zoneDist } from './field';
-import { C as RC, P_N, fromB64, rleDecode, type PlaceData } from './real/place';
+import { CELL, HALF, N, cellOf, fbm, hash, heightAt, world, zoneAt, zoneDist } from './field';
+import { C as RC, P_N, clearance, fromB64, rleDecode, type PlaceData } from './real/place';
 import { insideBld, parseBuildings, type Bld } from './real/bld';
 
 export type ThemeId = 'campagna' | 'citta' | 'neve' | 'deserto' | 'italia';
@@ -132,12 +132,14 @@ export function applyPlace(p: PlaceData) {
   world.salt = salt || 1;
   world.shape = null;
   const cls = rleDecode(fromB64(p.cls), P_N * P_N);
-  // rifugio e isole ecologiche: piazzale libero. Gli edifici che ci toccano (o fuori dall'isola) non si
-  // costruiscono e le loro celle tornano piazzale
+  placeStations(cls);
+  // il rifugio sta già in uno spazio aperto (il server sposta il centro) e le isole ecologiche nello slargo vero più
+  // vicino: tutti gli edifici restano. Solo se proprio non c'è posto, quelli che toccano una piazzola non si
+  // costruiscono (e quelli fuori dall'isola, nel mare)
   buildings = [];
   for (const b of parseBuildings(p)) {
     let out = Math.hypot(b.cx, b.cz) > 725;
-    for (const r of b.rings) for (let i = 0; !out && i < r.length; i += 2) if (keepOut(r[i], r[i + 1], 3)) out = true;
+    for (const r of b.rings) for (let i = 0; !out && i < r.length; i += 2) if (keepOut(r[i], r[i + 1], 0)) out = true;
     if (!out) {
       buildings.push(b);
       continue;
@@ -179,6 +181,7 @@ export function applyPlace(p: PlaceData) {
   for (let c = 0; c < N * N; c++) if (cls[c] === RC.building || cls[c] === RC.water || cls[c] === RC.sea) mask[c] = 1;
   world.mask = mask;
   ZONES.forEach((z, i) => Object.assign(z, p.zones[i] ?? {}));
+  buildWalls(buildings);
   const mulK = new Float32Array(TRASH.length).fill(1);
   TRASH.forEach((t, i) => (mulK[i] = ITALIA.kinds[t.id] ?? 1));
   world.kindMul = mulK;
@@ -189,13 +192,124 @@ let buildings: Bld[] = [];
 /** Edifici da costruire nel luogo vero attivo (src/real/buildings.ts). */
 export const placeBuildings = () => buildings;
 /** Rifugio e isole ecologiche: lì gli edifici veri non si costruiscono (piazzale libero). */
-export const keepOut = (x: number, z: number, r: number) => Math.hypot(x, z) < 16 + r || STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < 15 + r);
+export const keepOut = (x: number, z: number, r: number) => {
+  const kc = place ? 13 : 16, ks = place ? 8 : 15; // nei luoghi veri solo la piazzola, il resto è com'è
+  return Math.hypot(x, z) < kc + r || STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < ks + r);
+};
+const HOME = STATIONS.map((st) => ({ x: st.x, z: st.z }));
+/**
+ * Luogo vero: ogni isola ecologica va nello slargo vero più vicino al suo posto sul cerchio (piazza, parcheggio,
+ * prato: almeno 11 m liberi da case e acqua), nella stessa zona e lontana dalle altre.
+ */
+function placeStations(cls: Uint8Array) {
+  const cl = clearance(cls, (k) => k === RC.building || k === RC.water || k === RC.sea);
+  const done: { x: number; z: number }[] = [];
+  STATIONS.forEach((st, k) => {
+    Object.assign(st, HOME[k]);
+    if (k === 0) return done.push(st); // accanto al rifugio
+    const ci = Math.floor((st.x + HALF) / CELL), cj = Math.floor((st.z + HALF) / CELL);
+    let best: [number, number] | null = null, bd = Infinity;
+    for (let j = cj - 40; j <= cj + 40; j++)
+      for (let i = ci - 40; i <= ci + 40; i++) {
+        if (i < 0 || j < 0 || i >= N || j >= N || cl[j * N + i] < 11) continue;
+        const x = (i + 0.5) * CELL - HALF, z = (j + 0.5) * CELL - HALF, d = Math.hypot(x - st.x, z - st.z);
+        if (d >= bd || Math.hypot(x, z) > 690 || zoneAt(x, z) !== st.zone || done.some((o) => Math.hypot(o.x - x, o.z - z) < 70)) continue;
+        // un po' meglio le piazze e i piazzali, dove un'isola ecologica ci starebbe davvero
+        const c = cls[j * N + i], w = c === RC.square || c === RC.paved ? 0.75 : c === RC.road ? 1.2 : 1;
+        if (d * w < bd) (bd = d * w), (best = [x, z]);
+      }
+    if (best) [st.x, st.z] = best;
+    done.push(st);
+  });
+}
+// muri degli edifici veri per le collisioni: segmenti su una griglia da 8 m
+const WG = 8, WN = Math.ceil((HALF * 2) / WG);
+let walls = new Float32Array(0), wallGrid: Map<number, number[]> | null = null, bldGrid: Map<number, number[]> | null = null;
+function buildWalls(list: Bld[]) {
+  const segs: number[] = [];
+  wallGrid = new Map();
+  bldGrid = new Map();
+  const add = (m: Map<number, number[]>, k: number, v: number) => {
+    const a = m.get(k);
+    if (a) a.push(v);
+    else m.set(k, [v]);
+  };
+  const gi = (v: number) => Math.max(0, Math.min(WN - 1, Math.floor((v + HALF) / WG)));
+  list.forEach((b, bi) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const r of b.rings) {
+      const n = r.length / 2;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, ax = r[i * 2], az = r[i * 2 + 1], bx = r[j * 2], bz = r[j * 2 + 1];
+        x0 = Math.min(x0, ax);
+        x1 = Math.max(x1, ax);
+        z0 = Math.min(z0, az);
+        z1 = Math.max(z1, az);
+        const s = segs.length / 4;
+        segs.push(ax, az, bx, bz);
+        for (let v = gi(Math.min(az, bz)); v <= gi(Math.max(az, bz)); v++) for (let u = gi(Math.min(ax, bx)); u <= gi(Math.max(ax, bx)); u++) add(wallGrid!, v * WN + u, s);
+      }
+    }
+    for (let v = gi(z0); v <= gi(z1); v++) for (let u = gi(x0); u <= gi(x1); u++) add(bldGrid!, v * WN + u, bi);
+  });
+  walls = Float32Array.from(segs);
+}
+let lastSeg = -1;
+/** Punto del muro più vicino a (x, z) entro `cells` celle della griglia: [px, pz, distanza] (segmento in lastSeg). */
+function nearestWall(x: number, z: number, cells: number): [number, number, number] {
+  const u0 = Math.floor((x + HALF) / WG), v0 = Math.floor((z + HALF) / WG);
+  let bx = 0, bz = 0, bd = Infinity;
+  lastSeg = -1;
+  const seen = new Set<number>();
+  for (let v = v0 - cells; v <= v0 + cells; v++)
+    for (let u = u0 - cells; u <= u0 + cells; u++) {
+      const l = u < 0 || v < 0 || u >= WN || v >= WN ? undefined : wallGrid!.get(v * WN + u);
+      if (!l) continue;
+      for (const s of l) {
+        if (seen.has(s)) continue;
+        seen.add(s);
+        const ax = walls[s * 4], az = walls[s * 4 + 1], dx = walls[s * 4 + 2] - ax, dz = walls[s * 4 + 3] - az;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+        const px = ax + dx * t, pz = az + dz * t, d = Math.hypot(x - px, z - pz);
+        if (d < bd) (bd = d), (bx = px), (bz = pz), (lastSeg = s);
+      }
+    }
+  return [bx, bz, bd];
+}
+/** Dentro un edificio vero? */
+export function inBuilding(x: number, z: number) {
+  if (!bldGrid) return false;
+  const l = bldGrid.get(Math.floor((z + HALF) / WG) * WN + Math.floor((x + HALF) / WG));
+  return !!l && l.some((i) => insideBld(buildings[i], x, z));
+}
+/** Quota del tetto dell'edificio vero sopra (x, z), o -Infinity se lì non c'è un edificio. */
+export function buildingTop(x: number, z: number) {
+  if (!bldGrid) return -Infinity;
+  const l = bldGrid.get(Math.floor((z + HALF) / WG) * WN + Math.floor((x + HALF) / WG));
+  if (!l) return -Infinity;
+  for (const i of l) if (insideBld(buildings[i], x, z)) return heightAt(x, z) + buildings[i].h;
+  return -Infinity;
+}
+/** Muri veri vicini (per i cartelli delle vie): il punto di muro più vicino entro r metri e la direzione del muro. */
+export function wallNear(x: number, z: number, r: number): [number, number, number, number] | null {
+  if (!wallGrid) return null;
+  const [px, pz, d] = nearestWall(x, z, Math.ceil(r / WG));
+  if (d > r || lastSeg < 0) return null;
+  const s = lastSeg, dx = walls[s * 4 + 2] - walls[s * 4], dz = walls[s * 4 + 3] - walls[s * 4 + 1], l = Math.hypot(dx, dz) || 1;
+  return [px, pz, dx / l, dz / l];
+}
+/** Suolo aperto in un luogo vero: né dentro un edificio né in acqua. */
+export function openGround(x: number, z: number) {
+  if (inBuilding(x, z)) return false;
+  const k = world.real?.cls[cellOf(x, z)];
+  return k !== RC.water && k !== RC.sea;
+}
 let realBlocks: Uint8Array | null = null;
 /** Cella in cui non si entra (edificio o mare) in un luogo vero. */
 const solidCell = (i: number, j: number) => {
   if (!realBlocks || i < 0 || j < 0 || i >= N || j >= N) return false;
   const k = realBlocks[j * N + i];
-  return k === RC.building || k === RC.sea;
+  return k === RC.sea || (k === RC.building && !wallGrid);
 };
 
 // ---------- quale mondo ----------
@@ -236,7 +350,9 @@ export function applyWorld(n: number) {
   cur = Math.max(0, Math.floor(n) || 0);
   place = null;
   realBlocks = null;
+  wallGrid = bldGrid = null;
   world.real = null;
+  STATIONS.forEach((st, k) => Object.assign(st, HOME[k]));
   T = themeOf(cur);
   world.salt = saltOf(cur);
   world.shape = null;
@@ -704,7 +820,7 @@ function realScenery(): Placed {
       const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([u, v]) => { const k = cls[c + u + v * N]; return k !== RC.road && k !== RC.building && k !== RC.water && k !== RC.sea; });
       if (!side) continue;
       const x = i * CELL - HALF + CELL / 2 + side[0] * 1.6, z = j * CELL - HALF + CELL / 2 + side[1] * 1.6;
-      if (Math.hypot(x, z) > 700 || keepOut(x, z, 2)) continue;
+      if (Math.hypot(x, z) > 700 || keepOut(x, z, 2) || inBuilding(x, z)) continue;
       props.push({ k: 'lamp', x, z, yaw: Math.atan2(-side[0], -side[1]), s: 1, v: 0 });
     }
   return { props, solids: [], mask: world.mask!, grid: new Map(), wet };
@@ -713,7 +829,23 @@ function realScenery(): Placed {
 /** Spinge fuori dallo scenario un cerchio di raggio r in (x,z): ritorna la posizione corretta. */
 export function collide(x: number, z: number, r = 0.6): [number, number] {
   if (realBlocks) {
-    // luogo vero: edifici e mare sono celle piene, il cerchio esce dai quadrati vicini
+    // luogo vero: i muri veri degli edifici (sagoma OSM), poi il mare a celle
+    if (wallGrid) {
+      if (inBuilding(x, z)) {
+        // finito dentro (spawn, spinta): esce dal muro più vicino
+        const [px, pz] = nearestWall(x, z, 4), dx = px - x, dz = pz - z, d = Math.hypot(dx, dz) || 1;
+        x = px + (dx / d) * (r + 0.05);
+        z = pz + (dz / d) * (r + 0.05);
+      }
+      for (let it = 0; it < 2; it++) {
+        const [px, pz, d] = nearestWall(x, z, 1);
+        if (d >= r) break;
+        const dx = x - px, dz = z - pz, l = Math.hypot(dx, dz);
+        if (l < 1e-4) break;
+        x = px + (dx / l) * r;
+        z = pz + (dz / l) * r;
+      }
+    }
     const ci = Math.floor((x + HALF) / CELL), cj = Math.floor((z + HALF) / CELL);
     for (let j = cj - 1; j <= cj + 1; j++)
       for (let i = ci - 1; i <= ci + 1; i++) {

@@ -5,7 +5,7 @@
 import { decodeTile, type Feature } from './mvt';
 import { openPmtiles, type ReadAt } from './pmtiles';
 import { decodePng } from './png';
-import { C, P_CELL, P_HN, P_HSTEP, P_N, P_WORLD, PLACE_V, placeId, rleEncode, toB64, type PlaceData, type PlaceSpot, type PlaceZone } from './place';
+import { C, P_CELL, P_HN, P_HSTEP, P_N, P_WORLD, PLACE_V, clearance, placeId, rleEncode, toB64, type PlaceData, type PlaceSpot, type PlaceStreet, type PlaceZone } from './place';
 
 export type BakeEnv = {
   read: ReadAt; // italy.pmtiles
@@ -32,7 +32,9 @@ function area(r: Pt) {
   return a / 2;
 }
 
-export async function bakePlace(env: BakeEnv, lat: number, lon: number, name0 = ''): Promise<PlaceData> {
+const CENTER_CLEAR = 19; // m liberi attorno al rifugio (STATION + recinto)
+
+export async function bakePlace(env: BakeEnv, lat: number, lon: number, name0 = '', at?: { lat: number; lon: number; off: [number, number] }): Promise<PlaceData> {
   const pm = openPmtiles(env.read);
   const { X: X0, Y: Y0 } = merc(lat, lon);
   const mpu = 40075016.686 * Math.cos((lat * Math.PI) / 180); // metri per unità di Mercatore a questa latitudine
@@ -190,6 +192,26 @@ export async function bakePlace(env: BakeEnv, lat: number, lon: number, name0 = 
     for (const r of rings) stroke(r, hw, c === 'path' ? C.square : C.road, new Set([C.ground, C.road, C.path, C.square, C.water, C.sea, C.park, C.wood, C.farm, C.sand, C.rail, C.paved, C.town]));
   }
 
+  // ---------- centro: il rifugio sta in uno spazio aperto vero (piazza, parco, piazzale), non sopra le case ----------
+  if (!at) {
+    const cl = clearance(cls, (k) => k === C.building || k === C.water || k === C.sea);
+    const mid = P_N / 2;
+    let best = -1, bs = Infinity;
+    for (let j = mid - 65; j <= mid + 65; j++)
+      for (let i = mid - 65; i <= mid + 65; i++) {
+        const c = j * P_N + i, x = (i + 0.5) * P_CELL - HALF, z = (j + 0.5) * P_CELL - HALF, d = Math.hypot(x, z);
+        if (d > 260 || cl[c] < CENTER_CLEAR) continue;
+        const k = cls[c], s = d * (k === C.square ? 0.6 : k === C.paved || k === C.park ? 0.85 : 1);
+        if (s < bs) (bs = s), (best = c);
+      }
+    if (best >= 0 && bs > 6) {
+      const x = ((best % P_N) + 0.5) * P_CELL - HALF, z = (Math.floor(best / P_N) + 0.5) * P_CELL - HALF;
+      const X = X0 + x / mpu, Y = Y0 + z / mpu;
+      const nlat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180) / Math.PI, nlon = X * 360 - 180;
+      return bakePlace(env, nlat, nlon, name0, { lat, lon, off: [Math.round(x), Math.round(z)] });
+    }
+  }
+
   // ---------- altezze ----------
   const demTiles = new Map<string, { w: number; h: number; ch: number; px: Uint8Array } | null>();
   const dn = 2 ** DEMZ;
@@ -233,8 +255,21 @@ export async function bakePlace(env: BakeEnv, lat: number, lon: number, name0 = 
       hi = Math.max(hi, a);
     }
   const base = sea ? 0 : lo; // al mare la riva sta a quota 0, nell'entroterra il punto più basso
-  const vk = Math.min(1, 34 / Math.max(1, hi - base));
+  const vk = Math.min(1, 90 / Math.max(1, hi - base)); // rilievo vero fino a 90 m di dislivello, oltre schiacciato
   const h = Array.from(alt, (a) => Math.round(((a - base) * vk + (sea ? 0.5 : 1)) * 10));
+
+  // ---------- strade coi nomi (cartelli) ----------
+  const st: PlaceStreet[] = [];
+  for (const { layer, f, rings } of feats) {
+    if (layer !== 'transportation_name' || f.type !== 2 || str(f.props.brunnel) === 'tunnel') continue;
+    const nm = str(f.props['name:it']) || str(f.props.name), c = str(f.props.class);
+    if (!nm || c === 'rail' || c === 'transit' || c === 'ferry' || c === 'motorway') continue;
+    for (const r of rings) {
+      const p: number[] = [];
+      for (let i = 0; i < r.length; i += 2) if (Math.abs(r[i]) < HALF - 4 && Math.abs(r[i + 1]) < HALF - 4) p.push(Math.round(r[i] * 10), Math.round(r[i + 1] * 10));
+      if (p.length >= 4) st.push({ n: nm, c, p });
+    }
+  }
 
   // ---------- nomi: zone e luoghi da esplorare ----------
   const named: Named[] = [];
@@ -256,10 +291,11 @@ export async function bakePlace(env: BakeEnv, lat: number, lon: number, name0 = 
     } else if (layer === 'transportation_name' && f.type === 2) {
       const c = str(f.props.class);
       if (/^(piazza|piazzale|piazzetta|campo|campiello|largo)\b/i.test(nm)) named.push({ name: nm, x, z, kind: 'piazza', rank: 2 });
-      else if (['primary', 'secondary', 'tertiary', 'minor'].includes(c)) {
+      else if (c && c !== 'rail' && c !== 'transit' && c !== 'ferry') {
         let len = 0;
         for (const r of rings) for (let i = 0; i + 3 < r.length; i += 2) len += Math.hypot(r[i + 2] - r[i], r[i + 3] - r[i + 1]);
-        named.push({ name: nm, x, z, kind: 'via', rank: 50 - Math.min(40, len / 20), len });
+        const minor = !['primary', 'secondary', 'tertiary', 'minor'].includes(c);
+        named.push({ name: nm, x, z, kind: 'via', rank: 50 - Math.min(40, len / 20) + (minor ? 30 : 0), len });
       }
     }
   }
@@ -299,8 +335,8 @@ export async function bakePlace(env: BakeEnv, lat: number, lon: number, name0 = 
   }
 
   return {
-    v: PLACE_V, id: placeId(lat, lon), name: townName || 'Luogo senza nome', lat, lon,
-    alt: Math.round(alt0), vk: Math.round(vk * 1000) / 1000, sea, h, cls: toB64(rleEncode(cls)), bld, zones, spots,
+    v: PLACE_V, id: placeId(at?.lat ?? lat, at?.lon ?? lon), name: townName || 'Luogo senza nome', lat: at?.lat ?? lat, lon: at?.lon ?? lon,
+    alt: Math.round(alt0), vk: Math.round(vk * 1000) / 1000, sea, h, cls: toB64(rleEncode(cls)), bld, zones, spots, st, off: at?.off ?? [0, 0],
   };
 }
 
