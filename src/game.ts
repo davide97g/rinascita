@@ -32,6 +32,7 @@ export type State = {
   world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
   style: Style; // cappello, vernice, scia (src/cosmetics.ts); i salvataggi vecchi prendono il default
   pressed: number[]; // kg scaricati a ogni isola ecologica (pile di balle, src/tower.ts); si azzera cambiando mondo
+  fieldV: number; // versione della disposizione dei rifiuti: se cambia, il mondo riparte sporco (FIELD_V)
 };
 /** Eventi a sorpresa e boss di zona: contatori e boss sconfitti, vita e posto dei boss apparsi. */
 export type Surprise = { events: number; kinds: Record<string, number>; bossDone: number[]; bossHp: Record<number, number>; bossAt: Record<number, [number, number]> };
@@ -52,13 +53,23 @@ export function fresh(): State {
     world: 0,
     style: freshStyle(),
     pressed: [],
+    fieldV: FIELD_V,
   };
 }
 /**
  * Salvataggi di prima della Bocchetta (partivano con la Pinza): aggiunge la Bocchetta fra gli attrezzi e dà il
  * tutorial per fatto. Chiamarla una volta sullo stato caricato (locale o dal server).
  */
+/** Versione della disposizione dei rifiuti (field.ts): 2 = cumuli su montagnole (2026-12-11). I salvataggi con un'altra
+ * versione tengono crediti, attrezzi, livelli e album, ma il mondo riparte sporco (gli id non indicano più gli stessi pezzi). */
+export const FIELD_V = 2;
 export function migrate(s: State) {
+  if (s.fieldV !== FIELD_V) {
+    s.fieldV = FIELD_V;
+    s.field = '';
+    s.pressed = [];
+    s.surprise = { ...s.surprise, bossHp: {}, bossAt: {} };
+  }
   if (!s.tools.includes(STARTER)) {
     s.tools.unshift(STARTER);
     s.tut = TUT_DONE;
@@ -74,6 +85,7 @@ export function loadLocal(): State | null {
       const s = JSON.parse(raw) as State;
       if (s && s.v === 2) {
         const st = Object.assign(fresh(), s);
+        if (s.fieldV === undefined) st.fieldV = 1; // salvataggi di prima dei cumuli nuovi
         st.fun = Object.assign(freshFun(), s.fun || {});
         st.surprise = Object.assign(freshSurprise(), s.surprise || {});
         return st;

@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'meshoptimizer';
-import { TRASH } from './data';
+import { MAT, TRASH } from './data';
+import { applyLook, lookOf, type LookClass } from './trashLook';
 import { BIG_BASE, CELL, HALF, LAT, N, NL, hash, type Field, type Item } from './field';
 import { groundNormal, groundY } from './terrain';
 import { createPilePhysics, TRASH_SCALE } from './pilePhysics';
@@ -25,6 +26,7 @@ const LOD_D = (kind: number) => {
   return [d0, d0 * 3];
 };
 const LODS = 3;
+const NOLOOK = new URLSearchParams(location.search).has('nolook'); // prove: materiali di prima, senza ruggine e riflessi
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
 const _n = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), _e = new THREE.Euler();
@@ -77,29 +79,29 @@ export function createTrashView(field: Field, low: boolean) {
   }
   const fade = { uCam: { value: new THREE.Vector3() } };
   const radius = (gi: number) => GROUPS[gi].radius * (low ? 0.7 : 1);
+  // una variante del materiale per gruppo (raggio di dissolvenza) e per classe di materiale (src/trashLook.ts)
   const mats = GROUPS.map((_, gi) => {
-    const m = trashMaterial.clone();
     const R = radius(gi);
-    m.onBeforeCompile = (sh) => {
-      sh.uniforms.uCam = fade.uCam;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uCam;').replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-#ifdef USE_INSTANCING
+    const fadeV = `#ifdef USE_INSTANCING
 { vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
   float dd = distance(ip.xz, uCam.xz);
   transformed *= smoothstep(${R.toFixed(1)}, ${(R * 0.82).toFixed(1)}, dd); }
-#endif`,
-      );
-    };
-    return m;
+#endif`;
+    const byCls = {} as Record<LookClass, THREE.MeshStandardMaterial>;
+    for (const cls of ['metal', 'tech', 'glass', 'plastic', 'other'] as LookClass[]) {
+      const m = trashMaterial.clone();
+      applyLook(m, NOLOOK ? 'other' : cls, { uCam: fade.uCam }, 'uniform vec3 uCam;', fadeV);
+      byCls[cls] = m;
+    }
+    return byCls;
   });
+  const clsOf = TRASH.map((t) => (t.id === 'vernice' ? 'other' : lookOf(MAT[t.id]))); // la vernice rovesciata non arrugginisce
   const groupOf = TRASH.map((t) => GROUPS.findIndex((g) => g.tiers.includes(t.tier)));
   const lodD = TRASH.map((_, k) => LOD_D(k));
   // [kind][lod]
   const meshes = TRASH.map((t, k) =>
     Array.from({ length: LODS }, (_, l) => {
-      const im = new THREE.InstancedMesh(trashGeometry(t.id), mats[groupOf[k]], l === 0 ? Math.ceil(CAP(k) / 3) : CAP(k));
+      const im = new THREE.InstancedMesh(trashGeometry(t.id), mats[groupOf[k]][clsOf[k]], l === 0 ? Math.ceil(CAP(k) / 3) : CAP(k));
       im.count = 0;
       im.frustumCulled = false;
       // ombre solo da vicino: lontano non si vedono e costano il doppio dei triangoli

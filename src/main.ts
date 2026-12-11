@@ -18,6 +18,7 @@ import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
 import { BENCH_PAD, buildWorkshop, updateWorkshops } from './workshop';
+import { updateLook } from './trashLook';
 import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
@@ -2709,6 +2710,7 @@ function frame(t: number) {
   }
   motes.update(camera.position, now, haze.amount, (scene.fog as THREE.Fog).color, renderer.getPixelRatio());
   backdrop.update(haze.amount, SUN_DIR);
+  updateLook(SUN_DIR, camera, Math.min(1, sun.intensity / 3.2) * (1 - haze.amount * 0.3)); // scintille e riflessi dei rifiuti (src/trashLook.ts)
   setNight(dn.state.night); // grilli e gufo
   setMood(dn.state.night > 0.5 ? 'notte' : 'tema'); // brani Suno (se ci sono): di notte il suo
   mark('nature');
@@ -2850,7 +2852,9 @@ async function boot() {
   let st: G.State | null = local;
   if (remote?.data) {
     try {
-      const r = Object.assign(G.fresh(), JSON.parse(remote.data)) as G.State;
+      const raw = JSON.parse(remote.data);
+      const r = Object.assign(G.fresh(), raw) as G.State;
+      if (raw.fieldV === undefined) r.fieldV = 1; // salvataggi di prima dei cumuli nuovi (G.FIELD_V)
       if (!st || r.saved > st.saved - 2000) {
         st = r;
         away = remote.away;

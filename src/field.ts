@@ -88,11 +88,64 @@ export function heightAt(x: number, z: number): number {
   const d = Math.hypot(x, z);
   const flat = Math.min(1, Math.max(0, (d - 18) / 50));
   const hills = (fbm(x * 0.004, z * 0.004, 3, 4) - 0.5) * 34;
-  const mounds = Math.pow(fbm(x * 0.022, z * 0.022, 5, 3), 2.2) * 9;
+  // più lontano dal rifugio, montagnole di scarti più alte
+  const mounds = Math.pow(fbm(x * 0.022, z * 0.022, 5, 3), 2.2) * 9 * (1 + 0.7 * Math.min(1, Math.max(0, (d - 45) / 160)));
   const coast = d > 700 ? -Math.pow((d - 700) / 60, 2) * 4 : 0;
-  const h = Math.max(0.4, (hills + mounds) * flat + 0.4) + coast;
+  const h = Math.max(0.4, (hills + mounds) * flat + 0.4) + siteBump(x, z) + coast;
   return world.shape ? world.shape(x, z, h) : h;
 }
+// ---------- cumuli: punti fissi per zona dove la roba è ammucchiata, su una montagnola di terra ----------
+export type PileSite = { x: number; z: number; r: number; h: number; zone: number; seed: number };
+const sites = { salt: NaN, list: [] as PileSite[], grid: new Map<number, PileSite[]>() };
+const SITE_G = 64;
+export function pileSites() {
+  if (sites.salt === world.salt) return sites.list;
+  sites.salt = world.salt;
+  sites.list = [];
+  sites.grid.clear();
+  for (let zone = 0; zone < ZONES.length; zone++) {
+    const count = 8 + zone * 7;
+    const inner = zone === 0 ? 13 : ZONES[zone - 1].r;
+    const outer = ZONES[zone].r;
+    for (let i = 0; i < count; i++) {
+      const seed = zone * 100 + i;
+      const angle = (i + hash(seed, 81) * 0.65) * Math.PI * 2 / count;
+      const distance = inner + (outer - inner) * (0.2 + 0.6 * hash(seed, 82));
+      const x = Math.cos(angle) * distance, z = Math.sin(angle) * distance;
+      if (STATIONS.some((st) => Math.hypot(st.x - x, st.z - z) < STATION_R + 16)) continue;
+      const r = zone === 0 ? 7 : 11 + hash(seed, 83) * 9;
+      const h = zone === 0 ? 0.6 : 2 + hash(seed, 84) * 3;
+      const site = { x, z, r, h, zone, seed };
+      sites.list.push(site);
+      for (let gx = Math.floor((x - r - 8) / SITE_G); gx <= Math.floor((x + r + 8) / SITE_G); gx++)
+        for (let gz = Math.floor((z - r - 8) / SITE_G); gz <= Math.floor((z + r + 8) / SITE_G); gz++) {
+          const k = gx * 1000 + gz;
+          let b = sites.grid.get(k);
+          if (!b) sites.grid.set(k, (b = []));
+          b.push(site);
+        }
+    }
+  }
+  return sites.list;
+}
+/** Montagnola sotto un cumulo: dolce, larga il cumulo più 8 m. */
+function siteBump(x: number, z: number) {
+  pileSites();
+  const b = sites.grid.get(Math.floor(x / SITE_G) * 1000 + Math.floor(z / SITE_G));
+  if (!b) return 0;
+  let h = 0;
+  for (const s of b) {
+    const k = 1 - Math.hypot(x - s.x, z - s.z) / (s.r + 8);
+    if (k > 0) h = Math.max(h, s.h * k * k * (3 - 2 * k));
+  }
+  return h;
+}
+const inSite = (x: number, z: number) => {
+  pileSites();
+  const b = sites.grid.get(Math.floor(x / SITE_G) * 1000 + Math.floor(z / SITE_G));
+  return !!b && b.some((s) => Math.hypot(x - s.x, z - s.z) < s.r);
+};
+
 /** Quanta roba c'è in un punto: cumuli (alto) e radure (basso). */
 export function pileAt(x: number, z: number) {
   return Math.min(1.35, Math.max(0.3, fbm(x * 0.03, z * 0.03, 11, 3) * 1.6 + 0.05));
@@ -156,7 +209,8 @@ export class Field {
       const d = Math.hypot(x, z);
       if (d < 8) continue; // il rifugio
       if (world.mask?.[c]) continue; // sotto lo scenario (worlds.ts)
-      const n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5));
+      let n = Math.round(SLOTS * ZONES[zone].density * pileAt(x, z) * (0.75 + hash(c, 77) * 0.5));
+      if (d > 15 && inSite(x, z)) n = Math.max(n, SLOTS - (hash(c, 78) < 0.25 ? 1 : 0)); // nei cumuli le celle sono piene
       this.cellCount[c] = Math.min(SLOTS, Math.max(d < 11 ? 0 : 2, n));
     }
     // isole ecologiche: piazzola sgombra attorno
@@ -210,16 +264,9 @@ export class Field {
   /** Riunisce gli oggetti già presenti in cumuli larghi, con i loro ID originali. */
   private buildPiles() {
     const it = {} as Item;
-    for (let zone = 0; zone < ZONES.length; zone++) {
-      const count = 5 + zone * 5;
-      const inner = zone === 0 ? 13 : ZONES[zone - 1].r;
-      const outer = ZONES[zone].r;
-      for (let i = 0; i < count; i++) {
-        const seed = zone * 100 + i;
-        const angle = (i + hash(seed, 81) * 0.65) * Math.PI * 2 / count;
-        const distance = inner + (outer - inner) * (0.25 + 0.5 * hash(seed, 82));
-        const x = Math.cos(angle) * distance, z = Math.sin(angle) * distance;
-        const radius = zone === 0 ? 7 : 10 + hash(seed, 83) * 8;
+    for (const site of pileSites()) {
+      {
+        const { zone, x, z, r: radius } = site;
         for (let dz = -radius; dz <= radius; dz += CELL * 2) {
           for (let dx = -radius; dx <= radius; dx += CELL * 2) {
             if (Math.hypot(dx, dz) > radius + CELL) continue;
@@ -241,7 +288,7 @@ export class Field {
             if (ids.length < 14) continue;
             const sizes = new Map(ids.map((id) => [id, TRASH[this.item(id, it).kind].size]));
             ids.sort((a, b) => sizes.get(b)! - sizes.get(a)!);
-            ids.length = Math.min(ids.length, 26);
+            ids.length = Math.min(ids.length, 32);
             this.piles.set(c, ids);
             for (const id of ids) {
               this.pileMembership.set(id, c);

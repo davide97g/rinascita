@@ -96,11 +96,11 @@ export const TRASH_BY_ID = Object.fromEntries(TRASH.map((t, i) => [t.id, i]));
 export type Zone = { name: string; r: number; density: number; unlock: number; blurb: string };
 export const ZONES: Zone[] = [
   { name: 'Il cortile', r: 45, density: 1.0, unlock: 0, blurb: 'Il fazzoletto di terra attorno al rifugio di Bidino.' },
-  { name: 'La discarica', r: 140, density: 0.9, unlock: 0.5, blurb: 'Montagne di sacchi e lattine a perdita d’occhio.' },
-  { name: 'La periferia', r: 270, density: 0.8, unlock: 0.5, blurb: 'Capannoni vuoti, frigoriferi, divani abbandonati.' },
-  { name: 'La valle', r: 430, density: 0.72, unlock: 0.5, blurb: 'Sotto le auto sventrate scorre ancora un fiume.' },
-  { name: 'La pianura', r: 600, density: 0.66, unlock: 0.5, blurb: 'Container ovunque, fino all’orizzonte.' },
-  { name: 'La costa', r: 760, density: 0.62, unlock: 0.5, blurb: 'La terra finisce. Il mare ha restituito tutto.' },
+  { name: 'La discarica', r: 140, density: 0.95, unlock: 0.5, blurb: 'Montagne di sacchi e lattine a perdita d’occhio.' },
+  { name: 'La periferia', r: 270, density: 0.88, unlock: 0.5, blurb: 'Capannoni vuoti, frigoriferi, divani abbandonati.' },
+  { name: 'La valle', r: 430, density: 0.8, unlock: 0.5, blurb: 'Sotto le auto sventrate scorre ancora un fiume.' },
+  { name: 'La pianura', r: 600, density: 0.74, unlock: 0.5, blurb: 'Container ovunque, fino all’orizzonte.' },
+  { name: 'La costa', r: 760, density: 0.7, unlock: 0.5, blurb: 'La terra finisce. Il mare ha restituito tutto.' },
 ];
 /** Una zona si apre quando la precedente è pulita almeno a ZONES[i].unlock. */
 

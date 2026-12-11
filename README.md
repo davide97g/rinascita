@@ -12,6 +12,12 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
+- Materiali (`src/trashLook.ts`): stesso materiale unico dei rifiuti, varianti per classe nello shader: ruggine sul
+  metallo (meno sugli elettrodomestici), scintille al sole sul metallo pulito, vetro lucido, riflesso d'olio sui sacchi
+  scuri; tutti un po' diversi fra loro e sporchi alla base. Prove: `?nolook` mostra i materiali di prima.
+- Cumuli (`pileSites` in `src/field.ts`): punti fissi per zona (8 + 7 a zona) con celle piene e cumuli fino a 32 pezzi,
+  su una montagnola di terra di 2-5 m; colline più alte lontano dal rifugio, zone più dense. `FIELD_V` = 2: i
+  salvataggi con un'altra versione tengono tutto tranne la mappa pulita, pile di balle e boss.
 - Officine (`src/workshop.ts`): si compra solo lì, niente bottone Shop né tasto B (dice dove andare). Una al rifugio,
   a sinistra della casetta, e una accanto a ogni isola ecologica (54 in tutto, disegnate solo entro ~150 m). Banco con
   terminale a tubo catodico (crediti e prossimo acquisto, uno schermo condiviso), pannello degli attrezzi e pedana
