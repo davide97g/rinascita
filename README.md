@@ -92,6 +92,14 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   Neve → Deserto → Campagna II…), con un'altra mappa, nomi e colori delle zone, scenario e pesi dei rifiuti. Si riparte
   con la pinza (crediti, attrezzi, potenziamenti, robot e bonus azzerati); restano personaggi, album, trofei, livelli.
   Ogni mondo pulito dà +50% di crediti e di velocità dei robot per sempre. I salvataggi vecchi sono il mondo 1.
+- Finale del mondo (`src/finale.ts`): al 95% la camera sale sul mondo pulito, partono i fuochi d'artificio (un solo
+  `THREE.Points`) e arriva la pagella (tempo, kg, tipi trovati, livello, luoghi e casse; insieme anche la squadra con
+  l'MVP e i robot). Da lì si parte per il mondo nuovo o si resta. Una volta per mondo (`trashme-finale-*` in
+  localStorage), poi "Rivedi il finale" nella scheda Mappa.
+- Mondi insieme: la stanza ha il suo mondo (`world` sul server, `?cw=N` nell'indirizzo, scelto prima di generare il
+  campo). "Tutti in …" (dalla pagella o dalla Mappa, dopo almeno 10 minuti nel mondo) azzera campo, salvadanaio,
+  robot, bonus e attrezzi di tutti e manda `moved`: ogni client ricarica nel mondo nuovo. Chi entra col mondo
+  sbagliato riceve `moved` e ricarica. Il bonus prestigio vale anche sul server (crediti e robot).
 - Stile (scheda dello shop): 8 cappelli, 7 vernici, 4 scie per Bidino e Cingo; si sbloccano con livelli, trofei,
   rifiuti d'oro trovati o si comprano coi crediti (`src/cosmetics.ts`, modelli in `src/models/accessories.ts`,
   scie in `src/trail.ts`). Test: `?hat=corona&paint=oro&trail=arcobaleno`.
@@ -141,7 +149,7 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
     secondo), sbuffi quando aspirano, i pezzi che raccolgono qui vicino volano nel loro bocchettone, balle allo
     scarico e il cartellino "Marco ha scaricato 3,2 kg". HUD della stanza in basso a sinistra (codice, giocatori con
     i kg versati, robot, stato della connessione; sul telefono si apre toccando il codice).
-  - Spenti in partita insieme: eventi a sorpresa, boss, Sfida del giorno, viaggi in altri mondi, "Ricomincia",
+  - Spenti in partita insieme: eventi a sorpresa, boss, Sfida del giorno, "Ricomincia",
     recupero a gioco chiuso. Ricaricando con `?coop=ABCD` si rientra con mondo, salvadanaio e i propri attrezzi (li
     tiene il server per id segreto); il cestino e i livelli ripartono. La stanza vive nella memoria del server e
     sparisce 6 ore dopo che è uscito l'ultimo.

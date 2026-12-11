@@ -42,7 +42,7 @@ import { createBeforeAfter } from './beforeAfter';
 import { createShare } from './share';
 import { createTutorial } from './tutorial';
 import { camAim, createSurprises } from './events'; // eventi a sorpresa e boss di zona
-import { PRESTIGE_AT, activeWorld, applyWorld, collide, travelState, worldName } from './worlds';
+import { PRESTIGE_AT, activeWorld, applyWorld, collide, prestigeMult, travelState, worldName } from './worlds';
 import { applySky, createScenery } from './scenery';
 import { arrivalFade, renderWorlds, travelFade } from './worldsUi';
 // stile dei personaggi (cappelli, vernici, scie) e robot che crescono di livello
@@ -51,7 +51,8 @@ import { decorateRobot, dressChar, makeHat } from './models/accessories';
 import { createTrail } from './trail';
 import { renderStile } from './styleShop';
 // multiplayer cooperativo (src/coop.ts): partita a parte, mai il salvataggio da soli
-import { coopParam, createCoop, mountCoopEntry, type Coop } from './coop';
+import { coopParam, coopWorld, createCoop, mountCoopEntry, type Coop } from './coop';
+import { createFireworks, finaleCard, finaleTitle } from './finale';
 
 const q = new URLSearchParams(location.search);
 // ?coop=CODICE (o ?coop=new): partita insieme, nuova da zero nel mondo 1; null = gioco da soli
@@ -158,7 +159,7 @@ resize();
 
 // ---------- mondo ----------
 // mondo attivo (prestigio, src/worlds.ts): va scelto prima di generare il campo. ?world=N per i test
-applyWorld(COOP ? 0 : q.has('world') ? Number(q.get('world')) : q.has('reset') ? 0 : (G.loadLocal()?.world ?? 0));
+applyWorld(COOP ? coopWorld() : q.has('world') ? Number(q.get('world')) : q.has('reset') ? 0 : (G.loadLocal()?.world ?? 0));
 applySky(SKY_TOP, SKY_HOR, scene.fog as THREE.Fog, hemi);
 const arrived = arrivalFade(); // dopo un viaggio: il nome del mondo nuovo che sfuma
 const field = new Field();
@@ -482,7 +483,7 @@ function remoteCrane(pid: string, nick: string, m: { c: number; y: number; r: nu
 
 // ---------- esplorazione ----------
 /** In coop lo stato del gioco non si salva: l'esplorazione va in localStorage per stanza. */
-const exploreKey = () => `trashme-explore-${coop?.code}`;
+const exploreKey = () => `trashme-explore-${coop?.code}${activeWorld() ? '-' + activeWorld() : ''}`;
 function exploreCoopLoad() {
   try {
     const raw = localStorage.getItem(exploreKey());
@@ -2639,9 +2640,17 @@ function renderShopPane(force: boolean) {
       pane.appendChild(r);
     });
     if (!coop) ba.mapRow(pane); // prima/dopo delle zone che li hanno
-    if (coop) return note(`Partita insieme ${coop.code}: niente viaggi in altri mondi né «Ricomincia», il salvataggio da soli resta com’è.`);
+    const replay = () => {
+      closeShop();
+      startFinale();
+    };
+    if (coop) {
+      const c = coop;
+      note(`Partita insieme ${c.code}: niente «Ricomincia», il salvataggio da soli resta com’è.`);
+      return renderWorlds(pane, { world: activeWorld(), pct: field.cleanedKg() / field.total0, onTravel: () => c.travel(), onReplay: replay, team: { can: c.canTravel } });
+    }
     note(`Giocato ${fmtTime(s.play)} · raccolti ${fmtKg(s.total)} · tipi di rifiuto trovati ${s.seen.length}/${TRASH.length}`);
-    renderWorlds(pane, { world: s.world, pct: field.cleanedKg() / field.total0, onTravel: () => void travel() }); // prestigio
+    renderWorlds(pane, { world: s.world, pct: field.cleanedKg() / field.total0, onTravel: () => void travel(), onReplay: replay }); // prestigio
     if (s.total >= 50) {
       note(`Nel mondo vero, finora: ${comparisons(s.total / 1000).slice(0, 2).map((c) => c.charAt(0).toLowerCase() + c.slice(1)).join(', o ')}.`);
       for (const c of cmpList().slice().reverse()) {
@@ -2893,11 +2902,92 @@ async function catchUp(seconds: number, fromServer: boolean) {
 }
 
 // ---------- prestigio: nuovo mondo (src/worlds.ts, src/worldsUi.ts) ----------
-let worldOffered = false; // una volta per sessione (poi resta il bottone nella Mappa)
+let worldOffered = false; // una volta per sessione (e una sola volta per mondo: poi resta "Rivedi il finale" nella Mappa)
+const finaleKey = () => `trashme-finale-${coop ? coop.code : 'solo'}-${activeWorld()}`;
 function checkWorld() {
-  if (coop || worldOffered || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
+  if (worldOffered || finale.on || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
+  if (coop && !coop.code) return;
   worldOffered = true;
-  modal({ eyebrow: 'Mondo pulito!', title: 'Nuovo mondo', big: worldName(s.world + 1), text: 'Hai pulito questo mondo. In officina, scheda Mappa, puoi partire per un mondo nuovo: si riparte da zero, ma crediti e robot valgono di più per sempre.', ok: 'Ok', then: () => (tab = 'mappa') });
+  try {
+    if (localStorage.getItem(finaleKey())) return;
+    localStorage.setItem(finaleKey(), '1');
+  } catch {}
+  startFinale();
+}
+
+// ---------- finale (src/finale.ts): camera in alto sul mondo pulito, fuochi d'artificio, pagella ----------
+const fireworks = createFireworks(scene, () => {
+  if (Math.random() < 0.6) sfx.pop(5);
+});
+const finale = { on: false, t: 0, card: false, lift: 0 };
+function startFinale() {
+  if (finale.on) return;
+  if (!$('shop').hidden) closeShop();
+  finale.on = true;
+  finale.t = 0;
+  finale.card = false;
+  sfx.reborn();
+  buzz([40, 60, 40, 60, 120], 0);
+  $('banner').hidden = true; // niente altri titoli sopra il suo: quelli in coda aspettano
+  centerBusy = performance.now() + 4800;
+  finaleTitle(worldName(activeWorld()), !!coop);
+}
+function finaleStep(dt: number) {
+  fireworks.update(dt);
+  if (!finale.on) {
+    if (finale.lift > 0) {
+      finale.lift = Math.max(0, finale.lift - dt * 0.6);
+      cam.lift = finale.lift;
+    }
+    return;
+  }
+  finale.t += dt;
+  // la camera sale piano sopra il mondo pulito
+  finale.lift = Math.min(1, finale.lift + dt * 0.35);
+  cam.lift = Math.max(cam.lift, finale.lift);
+  // fuochi: una raffica fitta all'inizio, poi ogni tanto finché resta aperta la pagella
+  const rate = finale.t < 7 ? 2.6 : 0.6;
+  if (Math.random() < rate * dt) {
+    const a = Math.random() * Math.PI * 2, d = 10 + Math.random() * 55;
+    const x = P.x + Math.cos(a) * d, z = P.z + Math.sin(a) * d;
+    fireworks.launch(x, groundY(x, z), z, 22 + Math.random() * 22); // sotto la camera, che guarda giù dall'alto
+  }
+  if (!finale.card && finale.t > 5) {
+    finale.card = true;
+    sfx.treasure();
+    showFinaleCard();
+  }
+}
+function showFinaleCard() {
+  const w = activeWorld();
+  const ex = s.explore;
+  const st = coop?.standings();
+  const stats: [string, string][] = [
+    ['tipi di rifiuto trovati', `${s.seen.length}/${TRASH.length}`],
+    ['livello di Bidino', `${s.fun.level} · ${F.title(s.fun.level)}`],
+  ];
+  if (ex) stats.push(['luoghi e casse', `${ex.places.length}/${explore.places.length} · ${ex.chests.length}/${explore.chests.length}`]);
+  const next = worldName(w + 1), bonus = `×${prestigeMult(w + 1).toLocaleString('it-IT', { maximumFractionDigits: 2 })}`;
+  finaleCard({
+    world: worldName(w),
+    pct: field.cleanedKg() / field.total0,
+    next, nextBonus: bonus,
+    time: st ? (Date.now() - st.since) / 1000 : s.play,
+    timeLabel: st ? 'insieme in questo mondo' : 'tempo di gioco',
+    kg: field.cleanedKg(),
+    stats,
+    team: st?.players,
+    robots: st?.robots,
+    travel: !coop
+      ? { label: `Parti per ${next}`, sure: 'Sicuro? Tocca di nuovo', go: () => void travel() }
+      : coop.canTravel
+        ? { label: `Tutti in ${next}`, sure: 'Sicuri? Parte tutta la squadra', go: () => coop!.travel() }
+        : { off: 'Il viaggio di squadra arriva col prossimo aggiornamento del server.' },
+    onClose: () => {
+      finale.on = false;
+      canvas.focus();
+    },
+  });
 }
 async function travel() {
   if (traveling) return;
@@ -3019,6 +3109,7 @@ function frame(t: number) {
     updateCranes(dt);
     explore.update(dt, now);
     exploreCoopSave();
+    finaleStep(dt);
     if (!coop) surprise.update(dt); // eventi a sorpresa e boss (non in multiplayer)
     mark('player');
     updateRobots(dt);
@@ -3254,6 +3345,7 @@ async function boot() {
     const f = coop.takeField();
     if (f) field.decode(f);
     s.pos = [(Math.random() - 0.5) * 4, 7.5 + Math.random() * 2, 0]; // non tutti nello stesso punto
+    s.world = activeWorld(); // il mondo della stanza: bonus prestigio su crediti e robot
   } else {
   $('loading').textContent = 'Cerco il tuo salvataggio…';
   const local = G.loadLocal();
@@ -3434,6 +3526,12 @@ if (COOP)
       if (w.bots) syncRobots(true);
       if (!$('shop').hidden) renderShop(true);
     },
+    moved: (w, by, url) => {
+      traveling = true;
+      started = false;
+      document.querySelector('.fin-card')?.remove();
+      void travelFade(w, by ? `${by} porta la squadra nel mondo ${w + 1}` : undefined).then(() => location.replace(url));
+    },
     hostChanged: (h) => {
       workAt = now; // i robot ripartono da adesso, senza recuperare il tempo
       if (h && Object.keys(s.bots).length) toast('Ora i robot della partita girano sul tuo dispositivo');
@@ -3445,5 +3543,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, cranes, get explore() { return explore; }, openTab: (t: Tab) => ((tab = t), openShop()), enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, startFinale, fireworks, frags, sparks, stacks, tower, abil, benches, cranes, get explore() { return explore; }, openTab: (t: Tab) => ((tab = t), openShop()), enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

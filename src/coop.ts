@@ -13,6 +13,7 @@ import { styleOf } from './cosmetics';
 import { fmtKg } from './format';
 import { playerId } from './sync';
 import { nick as savedNick, setNick } from './dailyBoard';
+import { activeWorld } from './worlds';
 
 const PROTO = 2;
 const MAX_PLAYERS = 20;
@@ -25,6 +26,11 @@ export const COOP_URL =
   LOCAL ? `ws://localhost:${port > 0 && port < 65536 ? port : 8793}/coop/trash-me` : 'wss://videogiochi.davideghiotto.it/coop/trash-me';
 const CODE_RE = /^[A-HJ-NP-Z]{4}$/;
 
+/** Mondo della partita insieme (?cw=N, lo mette il gioco dopo un viaggio della squadra): va scelto prima del campo. */
+export function coopWorld(): number {
+  const n = Math.floor(Number(q.get('cw')));
+  return Number.isFinite(n) ? Math.max(0, Math.min(999, n)) : 0;
+}
 /** Codice della partita dall'indirizzo: 'new' = crearne una, null = gioco da soli. */
 export function coopParam(): string | null {
   const c = q.get('coop');
@@ -42,8 +48,16 @@ function urlWith(code: string | null) {
 const shareUrl = (code: string) => {
   const u = new URL(location.origin + location.pathname);
   u.searchParams.set('coop', code);
+  if (activeWorld()) u.searchParams.set('cw', String(activeWorld())); // chi entra non deve ricaricare nel mondo giusto
   return u.toString();
 };
+/** Ricarica nel mondo `w` della stanza (viaggio della squadra, o entrato col mondo sbagliato). */
+function urlInWorld(code: string, w: number) {
+  const u = new URL(urlWith(code || null));
+  if (w > 0) u.searchParams.set('cw', String(w));
+  else u.searchParams.delete('cw');
+  return u.toString();
+}
 
 // ---------- ingresso dal titolo: "Gioca insieme" ----------
 export function mountCoopEntry() {
@@ -181,6 +195,8 @@ export type CoopCtx = {
   confetti: (p: THREE.Vector3, n: number) => void;
   toast: (t: string) => void;
   sideNote: (label: string, name: string, desc: string, icon?: string) => void;
+  /** La squadra parte per il mondo `w` (by: chi l'ha deciso; vuoto se si rientra solo nel mondo giusto): ricaricare lì. */
+  moved: (w: number, by: string, url: string) => void;
   /** Il server ha cambiato lo stato: attrezzi/personaggio (me), robot e bonus (state). */
   applied: (what: { me?: boolean; bots?: boolean; perks?: boolean; charChanged?: boolean }) => void;
   /** Questo client è diventato (o non è più) l'host che fa girare i robot. */
@@ -197,7 +213,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
   let you = '';
   let host = '';
   let pot = 0;
-  let startAt = Date.now(), clockOff = 0;
+  let startAt = Date.now(), clockOff = 0, worldAt = Date.now();
   let players: PlayerRow[] = [];
   let joinedOnce = false, left = false, fatal = '';
   let retry = 0, online = false;
@@ -303,7 +319,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
     ws = sock;
     sock.onopen = () => {
       const st = styleOf(ctx.s());
-      send({ t: 'hello', v: PROTO, player: playerId(), nick: savedNick() || '', items: ITEMS, ...(code ? { room: code } : { create: true }), look: { h: st.hat, p: st.paint } });
+      send({ t: 'hello', v: PROTO, player: playerId(), nick: savedNick() || '', items: ITEMS, w: activeWorld(), ...(code ? { room: code } : { create: true }), look: { h: st.hat, p: st.paint } });
     };
     sock.onmessage = (e) => {
       let m: any;
@@ -348,6 +364,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
         you = m.you;
         caps = Array.isArray(m.caps) ? m.caps : [];
         startAt = m.startAt;
+        worldAt = typeof m.worldAt === 'number' ? m.worldAt : m.startAt;
         clockOff = m.now - Date.now();
         online = true;
         retry = 0;
@@ -356,6 +373,16 @@ export function createCoop(ctx: CoopCtx, param: string) {
         if (!joinedOnce) firstField = m.field;
         else mergeField(m.field);
         // quello che si è raccolto mentre ero via riparte
+        break;
+      }
+      case 'moved': {
+        // la squadra è partita (o la stanza è in un altro mondo): si ricarica lì, niente più messaggi da qui
+        const w = Math.max(0, Math.floor(Number(m.w) || 0));
+        if (w === activeWorld() && !m.by) break;
+        left = true;
+        online = false;
+        ws?.close();
+        ctx.moved(w, typeof m.by === 'string' ? m.by : '', urlInWorld(code || (q.get('coop') ?? ''), w));
         break;
       }
       case 'me': {
@@ -798,6 +825,20 @@ export function createCoop(ctx: CoopCtx, param: string) {
         setTimeout(() => this.lift(kg, c), 1500);
       }
     },
+    /** Il server sa portare la squadra in un mondo nuovo. */
+    get canTravel() {
+      return online && caps.includes('world');
+    },
+    /** Nuovo mondo per tutta la stanza: il server risponde a tutti con 'moved'. */
+    travel() {
+      send({ t: 'travel', w: activeWorld() + 1 });
+    },
+    /** Pagella del finale: chi ha versato quanto in questo mondo, i robot, da quando ci siete. */
+    standings: () => ({
+      players: players.map((p) => ({ nick: p.nick, kg: p.kg, online: p.online, you: p.pid === you })),
+      robots: robotsKg,
+      since: worldAt - clockOff,
+    }),
     /** Gru guidata adesso (posa, ~8 al secondo) o lasciata (null). */
     crane(st: { c: number; y: number; r: number; h: number; k: number } | null) {
       if (!caps.includes('crane')) return;

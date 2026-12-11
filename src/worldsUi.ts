@@ -61,7 +61,7 @@ const pctTxt = (x: number) => `${Math.floor(x * 1000) / 10}%`.replace('.', ',');
 const mult = (n: number) => `×${prestigeMult(n).toLocaleString('it-IT', { maximumFractionDigits: 2 })}`;
 
 /** Sezione "Mondi" nella scheda Mappa: mondi puliti, quello attuale col bottone per partire, i prossimi. */
-export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number; onTravel: () => void }) {
+export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number; onTravel: () => void; onReplay?: () => void; team?: { can: boolean } }) {
   style();
   const h = document.createElement('div');
   h.className = 'worlds-h';
@@ -69,7 +69,9 @@ export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number;
   pane.appendChild(h);
   const note = document.createElement('div');
   note.className = 'note';
-  note.textContent = `Pulisci il ${Math.round(PRESTIGE_AT * 100)}% del mondo e parti per uno nuovo, con un'altra mappa. Si riparte con la pinza, senza crediti, robot e bonus, ma ogni mondo pulito dà +${Math.round(PRESTIGE_STEP * 100)}% di crediti e di velocità dei robot per sempre. Restano personaggi, album, trofei e livelli.`;
+  note.textContent = o.team
+    ? `Pulite il ${Math.round(PRESTIGE_AT * 100)}% del mondo e partite tutti insieme per uno nuovo, con un'altra mappa e lo stesso codice. Si riparte con la bocchetta, senza crediti, robot e bonus, ma ogni mondo pulito dà +${Math.round(PRESTIGE_STEP * 100)}% di crediti e di velocità dei robot. Restano personaggi e stile.`
+    : `Pulisci il ${Math.round(PRESTIGE_AT * 100)}% del mondo e parti per uno nuovo, con un'altra mappa. Si riparte con la bocchetta, senza crediti, robot e bonus, ma ogni mondo pulito dà +${Math.round(PRESTIGE_STEP * 100)}% di crediti e di velocità dei robot per sempre. Restano personaggi, album, trofei e livelli.`;
   pane.appendChild(note);
   const last = Math.max(o.world + 1, THEMES.length - 1);
   for (let n = 0; n <= last; n++) {
@@ -84,14 +86,14 @@ export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number;
     (r.querySelector('.st') as HTMLElement).textContent = here ? `Pulito ${pctTxt(o.pct)} · bonus ${mult(n)}` : `Bonus crediti e robot ${mult(n)}`;
     const b = r.querySelector('.buy') as HTMLButtonElement;
     if (here) {
-      const ready = o.pct >= PRESTIGE_AT;
-      b.textContent = ready ? 'Nuovo mondo' : `${pctTxt(o.pct)} / ${Math.round(PRESTIGE_AT * 100)}%`;
+      const ready = o.pct >= PRESTIGE_AT && (!o.team || o.team.can);
+      b.textContent = !ready ? `${pctTxt(o.pct)} / ${Math.round(PRESTIGE_AT * 100)}%` : o.team ? 'Partiamo tutti' : 'Nuovo mondo';
       b.disabled = !ready;
       b.onclick = () => {
         if (b.dataset.sure) o.onTravel();
         else {
           b.dataset.sure = '1';
-          b.textContent = 'Sicuro? Tocca di nuovo';
+          b.textContent = o.team ? 'Sicuri? Si parte tutti' : 'Sicuro? Tocca di nuovo';
         }
       };
     } else {
@@ -100,6 +102,13 @@ export function renderWorlds(pane: HTMLElement, o: { world: number; pct: number;
       if (done) b.classList.add('eq');
     }
     pane.appendChild(r);
+  }
+  if (o.onReplay && o.pct >= PRESTIGE_AT) {
+    const b = document.createElement('button');
+    b.className = 'ghost';
+    b.textContent = 'Rivedi il finale';
+    b.onclick = o.onReplay;
+    pane.appendChild(b);
   }
 }
 
@@ -114,8 +123,8 @@ function overlay(title: string, sub: string) {
   return el;
 }
 /** Dissolvenza verso il viaggio: si scurisce, poi si ricarica (la pagina riparte nel mondo nuovo). */
-export async function travelFade(n: number) {
-  const el = overlay(`In viaggio verso ${worldName(n)}…`, `Mondo ${n + 1} · bonus ${mult(n)}`);
+export async function travelFade(n: number, sub?: string) {
+  const el = overlay(`In viaggio verso ${worldName(n)}…`, sub || `Mondo ${n + 1} · bonus ${mult(n)}`);
   requestAnimationFrame(() => el.classList.add('on'));
   try {
     sessionStorage.setItem(ARRIVE, String(n));
