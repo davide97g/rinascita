@@ -88,7 +88,7 @@ export function createAbilities(opts: { scene: THREE.Scene; dock: HTMLElement; p
   let clock = 0;
   function trigger(id: AbilityId) {
     const a = ABILITIES.find((x) => x.id === id)!, s = st.get(id)!;
-    if (!s.unlocked || clock < s.ready) return false;
+    if (!s.unlocked || clock < s.ready || !document.getElementById('shop')?.hidden) return false;
     if (!opts.use(id)) return false;
     s.until = clock + a.dur;
     s.ready = clock + a.cd;

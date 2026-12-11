@@ -360,6 +360,11 @@ const joy = { x: 0, y: 0 };
 addEventListener('keydown', (e) => {
   if ((!started && !daily.active) || (e.target as HTMLElement)?.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
+  // officina aperta: Bidino resta fermo, i tasti muovono la selezione nel menu
+  if (!$('shop').hidden) {
+    if (shopKey(k, e.repeat)) e.preventDefault();
+    return;
+  }
   keys.add(k);
   if (k === ' ') {
     keySuck = true;
@@ -458,7 +463,7 @@ if (hasPad) {
   $('goBtnM').addEventListener('click', () => autoUnload(true));
   resize();
 }
-const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
+const sucking = () => $('shop').hidden && ((hasPad ? padSuck : mouseSuck || keySuck) || bot.on);
 // abilità attive (src/abilities.ts): bottoni nel dock e nella barra del telefono, effetti qui sotto
 const abil = createAbilities({ scene, dock: $('dock'), padMid: document.querySelector('#pad .mid') as HTMLElement, use: useAbility });
 const ABIL_SEEN = 'trashme-abil';
@@ -1413,6 +1418,7 @@ function updatePlayer(dt: number) {
   if (keys.has('d') || keys.has('arrowright')) ix += 1;
   ix += joy.x;
   iz += joy.y;
+  if (!$('shop').hidden) ix = iz = 0; // in officina Bidino sta fermo sulla pedana
   if (auto.st) {
     if (ix || iz) {
       auto.st = null;
@@ -1982,8 +1988,59 @@ const TAB_GROUPS: [string, Tab[]][] = [['Compra', ['attrezzi', 'potenzia', 'robo
 const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['stile', 'Stile'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
 function openShop() {
   $('shop').hidden = false;
-  mouseSuck = keySuck = false;
+  keys.clear();
+  mouseSuck = keySuck = padSuck = false;
+  $('suckBtn').setAttribute('aria-pressed', 'false');
+  joy.x = joy.y = 0;
+  shopSel = 0;
   renderShop(true);
+  markSel(false);
+}
+// ---------- navigazione da tastiera nell'officina: ↑↓ voce, ←→ scheda, Invio compra, Esc esce ----------
+let shopSel = 0;
+const navItems = () => [...$('pane').querySelectorAll<HTMLElement>('.row, .zsel button, .ghost')].filter((el) => el.offsetParent !== null);
+function markSel(scroll: boolean) {
+  const items = navItems();
+  shopSel = Math.max(0, Math.min(items.length - 1, shopSel));
+  items.forEach((el, i) => el.classList.toggle('sel', i === shopSel));
+  if (scroll) items[shopSel]?.scrollIntoView({ block: 'nearest' });
+}
+function shopKey(k: string, repeat: boolean) {
+  if (k === 'escape' || k === 'b' || k === 'tab') {
+    closeShop();
+    return true;
+  }
+  if (k === 'm') {
+    muteBtn();
+    return true;
+  }
+  const order = TAB_GROUPS.flatMap((g) => g[1]);
+  if (k === 'arrowup' || k === 'w' || k === 'arrowdown' || k === 's') {
+    shopSel += k === 'arrowup' || k === 'w' ? -1 : 1;
+    markSel(true);
+    sfx.tab();
+    return true;
+  }
+  if ((k === 'arrowleft' || k === 'a' || k === 'arrowright' || k === 'd') && !repeat) {
+    const i = order.indexOf(tab), n = order.length;
+    tab = order[(i + (k === 'arrowleft' || k === 'a' ? n - 1 : 1)) % n];
+    shopSel = 0;
+    sfx.tab();
+    renderShop(true);
+    $('pane').scrollTop = 0;
+    markSel(false);
+    return true;
+  }
+  if ((k === 'enter' || k === ' ') && !repeat) {
+    const el = navItems()[shopSel];
+    const btn = el?.classList.contains('row') ? el.querySelector<HTMLButtonElement>('.buy') : (el as HTMLButtonElement | undefined);
+    if (btn && !btn.disabled) {
+      btn.click();
+      markSel(false);
+    } else sfx.cantAfford();
+    return true;
+  }
+  return false;
 }
 function closeShop() {
   $('shop').hidden = true;
@@ -1992,7 +2049,12 @@ function closeShop() {
 $('shopClose').addEventListener('click', closeShop);
 $('shop').addEventListener('click', (e) => e.target === $('shop') && closeShop());
 let paneSig = '';
+/** Ridisegna l'officina e rimette la selezione da tastiera (il pannello si rifà da capo quando cambia qualcosa). */
 function renderShop(force: boolean) {
+  renderShopPane(force);
+  if (!$('shop').hidden) markSel(false);
+}
+function renderShopPane(force: boolean) {
   $('shopCash').textContent = fmtKg(s.kg);
   const sig = tab + '|' + JSON.stringify([s.tool, s.tools, s.tracks, s.bots, s.perks, s.zoneSel, G.zonesOpen(field), s.fun.trophies.length, tab === 'album' ? s.fun.counts : 0, tab === 'stile' ? [s.style, s.char, s.fun.level, s.fun.golden] : 0]) + '|' + Math.floor(Math.log10(s.kg + 1) * 20);
   if (!force && sig === paneSig) {
@@ -2018,13 +2080,19 @@ function renderShop(force: boolean) {
       b.textContent = TABS.find((t) => t[0] === id)![1];
       b.onclick = () => {
         tab = id;
+        shopSel = 0;
         sfx.tab();
         renderShop(true);
+        markSel(false);
       };
       rowEl.appendChild(b);
     }
     tabs.appendChild(rowEl);
   }
+  const hint = document.createElement('div');
+  hint.className = 'navhint';
+  hint.innerHTML = '<kbd>↑</kbd><kbd>↓</kbd> scegli · <kbd>←</kbd><kbd>→</kbd> schede · <kbd>Invio</kbd> compra · <kbd>Esc</kbd> esci';
+  tabs.appendChild(hint);
   const pane = $('pane');
   pane.innerHTML = '';
   const row = (o: { pic?: string; title: string; n?: string; desc: string; stat?: string; btn: string; small?: string; cost?: number; dis?: boolean; cls?: string; eq?: boolean; on: () => void }) => {

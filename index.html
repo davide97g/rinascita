@@ -212,6 +212,10 @@
       .row.locked { background: #19150f; border-style: dashed; }
       .row.locked .pic { filter: grayscale(.7) brightness(.7); }
       .row.locked h3, .row.locked p { color: #b8ab93; }
+      .row.sel, .zsel button.sel, .ghost.sel { outline: 2px solid var(--yellow); outline-offset: 2px; box-shadow: 0 0 18px #f2b13c55; }
+      .navhint { padding: 0 2px; font: 600 11px var(--mono); color: #b9a98a; }
+      .navhint kbd { font: 700 10.5px var(--mono); color: #efe5d0; background: #0d0b08; border: 1px solid var(--edge); border-radius: 2px; padding: 1px 5px; }
+      @media (pointer: coarse) { .navhint { display: none; } }
       .row.cur { border-color: var(--green); box-shadow: inset 3px 0 0 var(--green); }
       .stylePreview { display: flex; gap: 14px; align-items: center; background: #1a1611; border: 1px solid var(--line); border-radius: 3px; padding: 10px; }
       .stylePreview .pic { width: 112px; height: 112px; flex: none; border-radius: 2px; border: 1px solid var(--line); background: #2a2219 center/cover no-repeat; }
