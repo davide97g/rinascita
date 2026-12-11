@@ -16,6 +16,7 @@ import { createTrashView } from './trashView';
 import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
+import { createStacks, createTower } from './tower';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
@@ -178,8 +179,15 @@ const stations = STATIONS.map((st, i) => {
   m.group.position.set(st.x, groundY(st.x, st.z), st.z);
   if (i) m.group.rotation.y = Math.atan2(-st.x, -st.z);
   scene.add(m.group);
-  return { ...st, ...m };
+  return { ...st, ...m, i };
 });
+// pile di balle alle isole e la Torre del rifugio (src/tower.ts)
+const stacks = createStacks(stations.map((st) => ({ x: st.x, z: st.z, yaw: st.group.rotation.y, y0: st.group.position.y })));
+scene.add(stacks.root);
+let stacksFor: G.State | null = null;
+const tower = createTower(-7.5, -3, groundY(-7.5, -3));
+scene.add(tower.group);
+let towerFloors = -1;
 /** Isola ecologica aperta più vicina. */
 function nearestStation() {
   let best = stations[0], bd = 1e9;
@@ -1448,13 +1456,15 @@ function updateBin(dt: number, cap: number) {
     const b0 = s.bin;
     const c = G.unload(s, k);
     coop?.unloadPart(b0 - s.bin, c);
+    // la pressa: i kg restano all'isola come balle
+    s.pressed[st.i] = (s.pressed[st.i] || 0) + (b0 - s.bin);
+    stacks.set(st.i, s.pressed[st.i]);
     unloadGot += c;
     unloadFl += dt;
     if (unloadFl > 0.12) {
       unloadFl = 0;
       const from = new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z);
-      const back = new THREE.Vector3((Math.random() - 0.5) * 5.4, 1.9, -2.6).applyAxisAngle(new THREE.Vector3(0, 1, 0), st.group.rotation.y).add(st.group.position);
-      fx.bale(from, back, 0.6 + Math.min(2.5, Math.log10(cap + 1) * 0.5));
+      fx.bale(from, stacks.top(st.i, new THREE.Vector3()), 1);
       sfx.pop(1 + Math.floor(Math.random() * 3));
       dust(new THREE.Vector3(st.x + (Math.random() - 0.5) * 5, groundY(st.x, st.z) + 2, st.z + (Math.random() - 0.5) * 3), 0.6, 2);
     }
@@ -1470,6 +1480,8 @@ function updateBin(dt: number, cap: number) {
       const c = G.unload(s, s.bin);
       coop?.unloadPart(b0, c);
       coop?.unloadDone();
+      s.pressed[st.i] = (s.pressed[st.i] || 0) + b0; // il drone porta il carico all'isola più vicina
+      stacks.set(st.i, s.pressed[st.i]);
       sfx.upgrade();
       floatAt(P.x, P.z, '+' + fmtKg(c) + ' crediti', true);
       save();
@@ -2434,6 +2446,22 @@ function frame(t: number) {
   const haze = smog.update(P.x, P.z, dt, now, dn.state.night, zoneDust);
   dn.update(dt, coop ? coop.playTime() : s.play, P.x, P.z, cleanAt, now, haze); // in multiplayer segue l'ora della stanza
   grade.update(haze.amount, now, camera.aspect);
+  if (stacksFor !== s) {
+    stacksFor = s;
+    if (!Array.isArray(s.pressed)) s.pressed = [];
+    if (q.has('pressed')) s.pressed = stations.map(() => Number(q.get('pressed'))); // ?pressed=kg: pile piene per le prove
+    stacks.setAll(s.pressed);
+  }
+  tower.target(field.cleanedKg() / field.total0, s.total > 0);
+  if (tower.update(dt, now, haze.amount)) {
+    const f = tower.floors();
+    if (Math.hypot(P.x + 7.5, P.z + 3) < 60) {
+      sfx.pop(3);
+      dust(_v.set(-7.5, groundY(-7.5, -3) + tower.height(), -3), 1.2, 4);
+    }
+    if (towerFloors > 0 && f === towerFloors + 1 && f % 10 === 0) toast(`La Torre del rifugio è alta ${Math.round(tower.height())} m: si vede da tutta la mappa`);
+    towerFloors = f;
+  }
   motes.update(camera.position, now, haze.amount, (scene.fog as THREE.Fog).color, renderer.getPixelRatio());
   backdrop.update(haze.amount, SUN_DIR);
   setNight(dn.state.night); // grilli e gufo
@@ -2748,5 +2776,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

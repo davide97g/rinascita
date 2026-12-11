@@ -31,6 +31,7 @@ export type State = {
   surprise: Surprise; // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
   world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
   style: Style; // cappello, vernice, scia (src/cosmetics.ts); i salvataggi vecchi prendono il default
+  pressed: number[]; // kg scaricati a ogni isola ecologica (pile di balle, src/tower.ts); si azzera cambiando mondo
 };
 /** Eventi a sorpresa e boss di zona: contatori e boss sconfitti, vita e posto dei boss apparsi. */
 export type Surprise = { events: number; kinds: Record<string, number>; bossDone: number[]; bossHp: Record<number, number>; bossAt: Record<number, [number, number]> };
@@ -50,6 +51,7 @@ export function fresh(): State {
     surprise: freshSurprise(),
     world: 0,
     style: freshStyle(),
+    pressed: [],
   };
 }
 /**

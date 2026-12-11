@@ -12,6 +12,10 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
+- Pressa e Torre (`src/tower.ts`): quello che scarichi resta nel mondo. Ogni isola ha la sua pila di balle pressate
+  (`s.pressed[i]` kg, fino a 3×3×4 balle; si azzera cambiando mondo), le balle dello scarico volano in cima alla pila.
+  Al rifugio la Torre cresce con la % di mondo pulita (56 piani 3×3, ~83 m) con un faro ambra che si vede nella
+  polvere. Prove: `?pressed=3000` riempie tutte le pile.
 - Smontare (`src/breakup.ts`): gli ingombranti (da gomme e sedie in su) quando si staccano da terra si spaccano nei
   loro pezzi veri (la geometria del modello tagliata a blocchi: 3 pezzi per gomme e sedie, 5 frigo e divani, 7 auto,
   9 container, 12 colossi). I pezzi rimbalzano, il metallo fa scintille e il vetro schegge, poi entrano nel bocchettone

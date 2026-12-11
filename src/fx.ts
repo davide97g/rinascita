@@ -1,6 +1,7 @@
 // Effetti 3D: coriandoli, vortice del risucchio, balle che volano nei cassoni, farfalle e uccelli dove il mondo
 // è rinato, il rifiuto d'oro. Tutto instanced o a pool: niente allocazioni per frame.
 import * as THREE from 'three';
+import { baleMaterials } from './tower';
 import { groundY } from './terrain';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _v = new THREE.Vector3();
@@ -49,8 +50,9 @@ export function createFx(scene: THREE.Scene) {
 
   // ---------- balle compattate (scarico) ----------
   const BN = 40;
-  const baleMats = [0x3aa0ff, 0xffcc33, 0x48c25a, 0xc8b89a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
-  const baleGeo = new THREE.BoxGeometry(0.5, 0.4, 0.5);
+  // le stesse balle delle pile alle isole (src/tower.ts): quella che vola è quella che atterra
+  const baleMats = baleMaterials();
+  const baleGeo = new THREE.BoxGeometry(1.15, 0.85, 1.15);
   const bales = Array.from({ length: BN }, (_, i) => {
     const m = new THREE.Mesh(baleGeo, baleMats[i % 4]);
     m.castShadow = true;

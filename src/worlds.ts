@@ -111,7 +111,7 @@ export function worldName(n: number) {
 const saltOf = (n: number) => (n === 0 ? 0 : (Math.imul(n, 0x9e3779b1) ^ 0x5bd1e995) | 0);
 
 /** Stato del salvataggio che riparte in un mondo nuovo: si resetta l'economia, si tiene il resto (personaggi, album, trofei, livelli…). */
-export const TRAVEL_RESET = ['kg', 'bin', 'binBonus', 'tool', 'tools', 'tracks', 'bots', 'perks', 'zoneSel', 'pos', 'field', 'surprise'] as const; // surprise: i boss tornano nel mondo nuovo
+export const TRAVEL_RESET = ['kg', 'bin', 'binBonus', 'tool', 'tools', 'tracks', 'bots', 'perks', 'zoneSel', 'pos', 'field', 'surprise', 'pressed'] as const; // surprise: i boss tornano nel mondo nuovo
 export function travelState<S extends { world: number }>(s: S, fresh: S): S {
   const out = { ...s } as Record<string, unknown>;
   for (const k of TRAVEL_RESET) if (k in fresh) out[k] = structuredClone((fresh as Record<string, unknown>)[k]);
