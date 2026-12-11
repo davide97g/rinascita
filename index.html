@@ -375,6 +375,15 @@
       }
       @media (prefers-reduced-motion: reduce) { .fl, .toast, .card-pop { animation-duration: .01s; } }
       @media (max-width: 560px) { .row { grid-template-columns: 60px minmax(0, 1fr); } .row .pic { width: 60px; height: 60px; } .row .buy { grid-column: 1 / -1; width: 100%; } .tab { flex: 1 1 auto; } .phead h2 { font-size: 24px; } }
+      /* gru (src/crane.ts): pannello sopra la barra in basso, come un leggio */
+      .crane-hud { position: fixed; left: 50%; top: calc(84px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 30; width: min(480px, calc(100vw - 24px)); background: var(--paper-2); border: 1px solid var(--edge); border-top: 3px solid var(--yellow); box-shadow: var(--shadow); padding: 8px 12px 9px; }
+      .crane-hud .ch-t { display: flex; align-items: center; justify-content: space-between; font: 800 20px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--yellow); }
+      .crane-hud .ch-t button { font: 800 15px var(--head); letter-spacing: .06em; text-transform: uppercase; background: var(--yellow); color: #1a1611; border: 0; padding: 6px 14px; cursor: pointer; min-height: 34px; }
+      .crane-hud .ch-s { font: 600 15px var(--body); color: var(--ink); margin-top: 4px; line-height: 1.3; }
+      .crane-hud .ch-s b { color: var(--yellow); }
+      .crane-hud .ch-k { font: 600 11.5px var(--mono); color: var(--ink-2); margin-top: 5px; }
+      .touch .crane-hud .ch-k, .crane-hud.touch .ch-k { display: none; }
+      @media (pointer: coarse) { .crane-hud { top: auto; bottom: calc(184px + env(safe-area-inset-bottom)); padding: 6px 10px 7px; } .crane-hud .ch-k { display: none; } .crane-hud .ch-s { font-size: 14px; } }
     </style>
   </head>
   <body>
@@ -427,6 +436,12 @@
         <button class="big-btn shop-m go-m" id="goBtnM" hidden>Scarica</button>
       </div>
       <button class="suck" id="suckBtn" aria-pressed="false">ASPIRA</button>
+    </div>
+
+    <div class="crane-hud" id="craneHud" hidden>
+      <div class="ch-t"><span>Gru</span><button id="craneExit" type="button">Esci</button></div>
+      <div class="ch-s" id="craneStatus"></div>
+      <div class="ch-k">WASD / frecce: gira e sposta il gancio · Spazio: aggancia e molla · Esc: esci</div>
     </div>
 
     <div class="combo" id="combo" hidden>

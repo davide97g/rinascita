@@ -17,6 +17,7 @@ import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
+import { CRANE, CraneCtl, buildCrane, buildCranePad, buildHopper, poseCrane, type CraneModel } from './crane';
 import { BENCH_PAD, PROP_COLLIDERS, buildWorkshop, updateWorkshops, workshopProps } from './workshop';
 import { updateLook } from './trashLook';
 import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
@@ -233,6 +234,321 @@ for (const st of stations) {
 }
 let benchIn = false, atBench: Bench | null = null, benchK = 0, benchAlert = false, benchArrowUntil = 0;
 const benchCam = { x: 0, z: 0, yaw: 0 };
+
+// ---------- gru (src/crane.ts): una dietro ogni isola ecologica, si guida dalla pedana GRU ----------
+type CraneLoad = { kind: number; kg: number; mesh: THREE.Mesh };
+type CraneSite = {
+  st: (typeof stations)[number]; m: CraneModel; ctl: CraneCtl; pad: ReturnType<typeof buildCranePad>; hop: ReturnType<typeof buildHopper>;
+  px: number; pz: number; hx: number; hz: number; mx: number; mz: number;
+  load: CraneLoad | null; auto: boolean; cand: Item | null; candOk: boolean;
+  drop: { mesh: THREE.Mesh; vy: number; t: number; kind: number; kg: number } | null;
+  remote: { pid: string; nick: string; at: number; y: number; r: number; h: number; k: number; mesh: THREE.Mesh | null } | null;
+  press: number;
+};
+const cranes: CraneSite[] = [];
+for (const st of stations) {
+  if (!st.i) continue;
+  const yaw = st.group.rotation.y;
+  const place = (o: THREE.Object3D, l: readonly [number, number]): [number, number] => {
+    const [wx, wz] = rotXZ(st.x, st.z, yaw, l[0], l[1]);
+    o.position.set(l[0], groundY(wx, wz) - st.group.position.y, l[1]);
+    st.group.add(o);
+    return [wx, wz];
+  };
+  const m = buildCrane(), pad = buildCranePad(), hop = buildHopper();
+  const [mx, mz] = place(m.group, CRANE.mast), [px, pz] = place(pad.group, CRANE.pad), [hx, hz] = place(hop.group, CRANE.hopper);
+  m.ring.visible = false;
+  scene.add(m.ring);
+  const ctl = new CraneCtl();
+  // a riposo il braccio guarda la pressa
+  const rx = CRANE.hopper[0] - CRANE.mast[0], rz = CRANE.hopper[1] - CRANE.mast[1];
+  ctl.yaw = Math.atan2(rx, rz);
+  ctl.r = Math.max(CRANE.REACH[0], Math.hypot(rx, rz));
+  poseCrane(m, ctl);
+  HOME_COL.push({ x: mx, z: mz, r: 2.1 }, { x: hx, z: hz, r: 2.0 });
+  cranes.push({ st, m, ctl, pad, hop, px, pz, hx, hz, mx, mz, load: null, auto: false, cand: null, candOk: false, drop: null, remote: null, press: 0 });
+}
+let craneOn: CraneSite | null = null, craneIn = false, craneK = 0, craneSentAt = 0;
+const craneView = { mx: 0, mz: 0, hx: 0, hz: 0 };
+const _cv = new THREE.Vector3(), _cw = new THREE.Vector3();
+/** Forza massima che la gru riesce a sollevare: due più dell'attrezzo (fino ai colossi). */
+const craneMax = () => Math.min(6, G.gear(s).tier + 2);
+const craneUnlocked = () => s.fun.level >= CRANE.LEVEL;
+function enterCrane(c: CraneSite) {
+  craneOn = c;
+  c.auto = false;
+  keys.clear();
+  mouseSuck = keySuck = padSuck = false;
+  joy.x = joy.y = 0;
+  P.vx = P.vz = 0;
+  $('craneHud').hidden = false;
+  $('suckBtn').textContent = 'AGGANCIA';
+  sfx.tab();
+  buzz(20, 0);
+  if (!localStorage.getItem('trashme-gru1')) {
+    localStorage.setItem('trashme-gru1', '1');
+    toast(hasPad ? 'Gru: joystick per girare e spostare il gancio, AGGANCIA per agganciare e mollare.' : 'Gru: WASD o frecce per girare e spostare il gancio, Spazio per agganciare e mollare, Esc per uscire.');
+  }
+}
+function exitCrane() {
+  const c = craneOn;
+  if (!c) return;
+  craneOn = null;
+  $('craneHud').hidden = true;
+  $('suckBtn').textContent = 'ASPIRA';
+  keys.clear();
+  if (c.load) {
+    c.auto = true; // il carico non resta appeso: la gru lo porta da sola nella pressa
+    toast('La gru porta il carico nella pressa da sola.');
+  }
+  coop?.crane(null);
+}
+/** Spazio / AGGANCIA: giù il gancio, oppure molla il carico sopra la pressa. */
+function craneAct() {
+  const c = craneOn;
+  if (!c || c.drop) return;
+  if (c.load) {
+    if (c.ctl.mode !== 'idle') return;
+    c.m.hook.getWorldPosition(_cv);
+    if (Math.hypot(_cv.x - c.hx, _cv.z - c.hz) < CRANE.HOPPER_R) releaseCrane(c);
+    else {
+      toast('Portalo sopra la pressa (la vasca a strisce gialle) e mollalo lì.');
+      sfx.tab();
+    }
+    return;
+  }
+  if (c.ctl.mode !== 'idle') return;
+  c.m.hook.getWorldPosition(_cv);
+  const baseY = c.m.group.getWorldPosition(_cw).y;
+  const it = c.cand;
+  const top = it ? groundY(it.x, it.z) + TRASH[it.kind].size * 1.1 + 0.2 : groundY(_cv.x, _cv.z) + 0.4;
+  c.ctl.bottom = Math.min(c.ctl.h, top - baseY);
+  c.ctl.mode = 'down';
+  sfx.strain(3, 0.3);
+}
+function grabCrane(c: CraneSite, it: Item) {
+  const t = TRASH[it.kind];
+  view.matrix(it, _m4);
+  if (!(coop ? coop.removeAs('p', it) : field.remove(it.id, it))) return;
+  view.hide(it.id);
+  if (isBig(it.id)) terrain.bigGone(it.id - BIG_BASE);
+  const mesh = new THREE.Mesh(trashGeometry(t.id), trashMaterial);
+  mesh.castShadow = true;
+  _m4.decompose(mesh.position, mesh.quaternion, mesh.scale);
+  scene.add(mesh);
+  c.m.hook.attach(mesh);
+  c.load = { kind: it.kind, kg: t.kg, mesh };
+  _v.set(it.x, groundY(it.x, it.z) + 0.05, it.z);
+  clods(_v, 4 + t.tier * 2, 0.8 + t.size * 0.5);
+  dust(_v, 0.5 + t.size, 3 + t.tier);
+  sfx.rip(MAT[t.id], t.tier);
+  buzz(30, 0);
+  shake = Math.min(1, shake + 0.05 * t.tier);
+}
+function releaseCrane(c: CraneSite) {
+  const ld = c.load!;
+  scene.attach(ld.mesh);
+  c.drop = { mesh: ld.mesh, vy: 0, t: 0, kind: ld.kind, kg: ld.kg };
+  c.load = null;
+  sfx.pop(2);
+}
+/** Il carico è nella pressa: crediti, balle alla pila, album, missioni, xp (come aspirarlo, ma senza cestino). */
+function deliverCrane(c: CraneSite, kind: number, kg: number) {
+  const t = TRASH[kind];
+  const c0 = s.kg;
+  G.earn(s, kg);
+  const cr = s.kg - c0;
+  coop?.lift(kg, cr);
+  const st = c.st;
+  s.pressed[st.i] = (s.pressed[st.i] || 0) + kg;
+  stacks.set(st.i, s.pressed[st.i]);
+  const from = new THREE.Vector3(c.hx, groundY(c.hx, c.hz) + 1.8, c.hz);
+  for (let i = 0; i < Math.min(6, 1 + t.tier); i++) fx.bale(from, stacks.top(st.i, new THREE.Vector3()), 1);
+  c.press = 1;
+  dust(from, 1 + t.size * 0.5, 6);
+  sparks.burst(from, 14, 'metal', 1.2);
+  floatAt(c.hx, c.hz, '+' + fmtKg(cr) + ' crediti', true);
+  sfx.upgrade();
+  if (c !== craneOn && !c.auto) return;
+  const fn = s.fun;
+  if (F.addXp(fn, kg)) levelUp();
+  fn.counts[t.id] = (fn.counts[t.id] || 0) + 1;
+  for (const m of fn.missions) {
+    if (m.kind === 'kg') m.got += kg;
+    if (m.kind === 'kind' && m.ref === t.id) m.got++;
+    if (m.kind === 'big' && t.tier >= 3) m.got++;
+  }
+  const first = !s.seen.includes(t.id);
+  if (first) s.seen.push(t.id);
+  bigCard(t.name, kg, first);
+  if (t.tier >= 4) sfx.bigOne();
+  shake = Math.min(1, shake + 0.1 * Math.max(1, t.tier - 2));
+  buzz([30, 40, 60], 0);
+  save();
+}
+function craneStatus(c: CraneSite) {
+  if (c.drop) return 'Nella pressa!';
+  if (c.load) {
+    c.m.hook.getWorldPosition(_cv);
+    const over = Math.hypot(_cv.x - c.hx, _cv.z - c.hz) < CRANE.HOPPER_R;
+    return `${TRASH[c.load.kind].name} agganciato · ` + (over ? `<b>sopra la pressa: ${hasPad ? 'MOLLA' : 'Spazio'}!</b>` : 'portalo sopra la pressa gialla');
+  }
+  if (c.ctl.mode !== 'idle') return 'Gancio in movimento…';
+  if (!c.cand) return `Porta il gancio sopra un rifiuto grosso · solleva fino a forza ${craneMax()}`;
+  const t = TRASH[c.cand.kind];
+  return c.candOk ? `<b>${t.name}</b> · ${fmtKg(t.kg)} · ${hasPad ? 'AGGANCIA' : 'Spazio'} per agganciare` : `<b>${t.name}</b>: troppo pesante, serve forza ${t.tier} (la gru arriva a ${craneMax()})`;
+}
+function stepCrane(c: CraneSite, dt: number) {
+  const ctl = c.ctl;
+  // guidata da un altro giocatore (coop): segue le sue pose
+  if (c.remote && now - c.remote.at < 3) {
+    const R = c.remote;
+    let dy = R.y - ctl.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    ctl.yaw += dy * Math.min(1, dt * 6);
+    ctl.r += (R.r - ctl.r) * Math.min(1, dt * 6);
+    ctl.h += (R.h - ctl.h) * Math.min(1, dt * 6);
+    ctl.sw.multiplyScalar(Math.exp(-dt * 2));
+    if ((R.k >= 0) !== !!R.mesh || (R.mesh && R.mesh.userData.k !== R.k)) {
+      if (R.mesh) R.mesh.removeFromParent();
+      R.mesh = null;
+      if (R.k >= 0 && TRASH[R.k]) {
+        R.mesh = new THREE.Mesh(trashGeometry(TRASH[R.k].id), trashMaterial);
+        R.mesh.userData.k = R.k;
+        R.mesh.position.y = -0.25 - TRASH[R.k].size * 0.6;
+        c.m.hook.add(R.mesh);
+      }
+    }
+    return;
+  }
+  if (c.remote) {
+    if (c.remote.mesh) c.remote.mesh.removeFromParent();
+    c.remote = null;
+  }
+  let turn = 0, out = 0;
+  if (c === craneOn) {
+    if (keys.has('a') || keys.has('arrowleft')) turn += 1;
+    if (keys.has('d') || keys.has('arrowright')) turn -= 1;
+    if (keys.has('w') || keys.has('arrowup')) out += 1;
+    if (keys.has('s') || keys.has('arrowdown')) out -= 1;
+    turn -= joy.x;
+    out -= joy.y;
+  } else if (c.auto && c.load) {
+    // pilota automatico: verso la pressa, poi molla
+    const lx = CRANE.hopper[0] - CRANE.mast[0], lz = CRANE.hopper[1] - CRANE.mast[1];
+    let dy = Math.atan2(lx, lz) - ctl.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    turn = Math.max(-1, Math.min(1, dy * 2));
+    out = Math.max(-1, Math.min(1, (Math.max(CRANE.REACH[0], Math.hypot(lx, lz)) - ctl.r) * 0.4));
+    c.m.hook.getWorldPosition(_cv);
+    if (ctl.mode === 'idle' && Math.hypot(_cv.x - c.hx, _cv.z - c.hz) < 1.5) releaseCrane(c);
+  } else if (c.auto) c.auto = false;
+  const ev = ctl.step(dt, turn, out, c.load ? Math.min(1, TRASH[c.load.kind].tier / 6) : 0);
+  poseCrane(c.m, ctl);
+  c.m.hook.getWorldPosition(_cv);
+  if (ev === 'bottom' && !c.load) {
+    const it = c.cand;
+    if (it && c.candOk && !field.isRemoved(it.id)) grabCrane(c, it);
+    else if (it) {
+      toast(`${TRASH[it.kind].name}: troppo pesante per la gru (serve un attrezzo più forte).`);
+      sfx.tab();
+    } else dust(_v.set(_cv.x, groundY(_cv.x, _cv.z) + 0.05, _cv.z), 0.6, 3);
+  }
+  // rifiuto sotto il gancio (solo da forza 3 in su: per il resto c'è l'aspirapolvere)
+  if (c === craneOn && !c.load && ctl.mode === 'idle') {
+    let best: Item | null = null, bd = 1e9;
+    field.near(_cv.x, _cv.z, 4, (it) => {
+      const t = TRASH[it.kind];
+      if (t.tier < 3) return;
+      const d = Math.hypot(it.x - _cv.x, it.z - _cv.z) - t.size;
+      if (d < 1.4 && d < bd) {
+        bd = d;
+        best = { ...it };
+      }
+    });
+    c.cand = best;
+    c.candOk = !!best && TRASH[(best as Item).kind].tier <= craneMax();
+  } else if (!c.load && ctl.mode === 'idle') c.cand = null;
+  // anello a terra sotto il gancio
+  const ringOn = c === craneOn && !c.load && !c.drop;
+  c.m.ring.visible = ringOn;
+  if (ringOn) {
+    c.m.ring.position.set(_cv.x, groundY(_cv.x, _cv.z) + 0.12, _cv.z);
+    c.m.ringMat.color.setHex(!c.cand ? 0xffffff : c.candOk ? 0x5cff8a : 0xff4a3a);
+    const sc = c.cand ? Math.max(1, TRASH[c.cand.kind].size * 1.1) : 1;
+    c.m.ring.scale.setScalar(sc * (1 + Math.sin(now * 6) * 0.05));
+  }
+  c.m.magGlow.emissiveIntensity = c.load ? 1.6 + Math.sin(now * 8) * 0.3 : ctl.mode === 'down' ? 0.8 : 0;
+  c.hop.glowMat.opacity = c.load ? 0.35 + Math.sin(now * 5) * 0.25 : 0;
+  // caduta nella pressa, poi il piatto schiaccia
+  if (c.drop) {
+    const d = c.drop;
+    d.t += dt;
+    const floor = groundY(c.hx, c.hz) + 0.8;
+    if (d.mesh.position.y > floor) {
+      d.vy -= 18 * dt;
+      d.mesh.position.y = Math.max(floor, d.mesh.position.y + d.vy * dt);
+      d.mesh.position.x += (c.hx - d.mesh.position.x) * Math.min(1, dt * 4);
+      d.mesh.position.z += (c.hz - d.mesh.position.z) * Math.min(1, dt * 4);
+    } else {
+      d.mesh.scale.y *= Math.exp(-dt * 9);
+      d.mesh.scale.x *= Math.exp(-dt * 2);
+      d.mesh.scale.z *= Math.exp(-dt * 2);
+      if (d.mesh.scale.y < 0.05 * d.mesh.scale.x || d.t > 3) {
+        d.mesh.removeFromParent();
+        c.drop = null;
+        deliverCrane(c, d.kind, d.kg);
+      }
+    }
+  }
+  c.press = Math.max(0, c.press - dt * 1.5);
+  c.hop.plateTop.position.y = 0.45 + Math.sin(c.press * Math.PI) * 0.9;
+}
+function updateCranes(dt: number) {
+  let best: CraneSite | null = null, bd = 1e9;
+  for (const c of cranes) {
+    const md = Math.abs(c.st.x - P.x) + Math.abs(c.st.z - P.z);
+    // da lontano restano pilone e braccio (punto di riferimento): pedana, pressa, gancio e cavo solo da vicino
+    const near = md < 140 || c === craneOn;
+    if (c.pad.group.visible !== near) c.pad.group.visible = c.hop.group.visible = c.m.hook.visible = c.m.cable.visible = c.m.trolley.visible = near;
+    if (md < 180 || c === craneOn || c.auto || c.drop || c.remote) stepCrane(c, dt);
+    const d = Math.hypot(c.px - P.x, c.pz - P.z);
+    if (d < bd) {
+      bd = d;
+      best = c;
+    }
+    if (md < 40) c.pad.glowMat.opacity = c === craneOn ? 0.6 : Math.max(0, Math.min(1, 1 - (d - CRANE.PAD_R) / 4)) * (0.35 + Math.sin(now * 5) * 0.2);
+  }
+  if (craneOn) {
+    const c = craneOn;
+    c.m.hook.getWorldPosition(_cv);
+    Object.assign(craneView, { mx: c.mx, mz: c.mz, hx: _cv.x, hz: _cv.z });
+    $('craneStatus').innerHTML = craneStatus(c);
+    $('suckBtn').textContent = c.load ? 'MOLLA' : 'AGGANCIA';
+    if (coop && now - craneSentAt > 0.12) {
+      craneSentAt = now;
+      coop.crane({ c: c.st.i, y: c.ctl.yaw, r: c.ctl.r, h: c.ctl.h, k: c.load ? c.load.kind : -1 });
+    }
+    if (bd > CRANE.PAD_R + 1.5) exitCrane(); // spinto via (non dovrebbe succedere)
+    return;
+  }
+  if (!best) return;
+  if (bd < CRANE.PAD_R - 0.3) {
+    if (!craneIn && $('shop').hidden && !auto.st && !bot.on && started && !daily.active) {
+      craneIn = true;
+      if (!craneUnlocked()) toast(`La gru si sblocca al livello ${CRANE.LEVEL}: sei al ${s.fun.level}. Continua ad aspirare!`);
+      else if (best.remote && now - best.remote.at < 3) toast(`Gru occupata: la sta guidando ${best.remote.nick}.`);
+      else enterCrane(best);
+    }
+  } else if (bd > CRANE.PAD_R + 0.6) craneIn = false;
+}
+/** Coop: un altro giocatore guida una gru (c = isola; k = tipo del carico o -1). */
+function remoteCrane(pid: string, nick: string, m: { c: number; y: number; r: number; h: number; k: number }) {
+  for (const c of cranes) if (c.remote?.pid === pid && c.st.i !== m.c) c.remote.at = -1e9; // ha lasciato quella di prima
+  const c = cranes.find((x) => x.st.i === m.c);
+  if (!c || c === craneOn) return;
+  c.remote = { ...(c.remote ?? { mesh: null }), pid, nick, at: now, y: m.y, r: m.r, h: m.h, k: m.k };
+}
 function nearestBench() {
   let best = benches[0], bd = 1e9;
   for (const b of benches) {
@@ -376,6 +692,18 @@ addEventListener('keydown', (e) => {
     if (shopKey(k, e.repeat)) e.preventDefault();
     return;
   }
+  // alla gru: WASD/frecce la muovono (updateCranes), Spazio aggancia e molla, Esc esce
+  if (craneOn) {
+    keys.add(k);
+    if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
+    if (k === ' ' && !e.repeat) craneAct();
+    if (k === 'escape' || k === 'b' || k === 'tab') {
+      e.preventDefault();
+      exitCrane();
+    }
+    if (k === 'm') muteBtn();
+    return;
+  }
   keys.add(k);
   if (k === ' ') {
     keySuck = true;
@@ -392,6 +720,7 @@ addEventListener('keydown', (e) => {
   if (!e.repeat) abil.key(k); // Q magnete, F onda d'urto (src/abilities.ts)
   if (k === 'm') muteBtn();
 });
+$('craneExit').addEventListener('click', () => exitCrane());
 addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
   keys.delete(k);
@@ -468,13 +797,14 @@ if (hasPad) {
   sb.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     initAudio();
+    if (craneOn) return craneAct(); // alla gru il bottone aggancia e molla
     padSuck = !padSuck;
     sb.setAttribute('aria-pressed', String(padSuck));
   });
   $('goBtnM').addEventListener('click', () => autoUnload(true));
   resize();
 }
-const sucking = () => $('shop').hidden && ((hasPad ? padSuck : mouseSuck || keySuck) || bot.on);
+const sucking = () => $('shop').hidden && !craneOn && ((hasPad ? padSuck : mouseSuck || keySuck) || bot.on);
 // abilità attive (src/abilities.ts): bottoni nel dock e nella barra del telefono, effetti qui sotto
 const abil = createAbilities({ scene, dock: $('dock'), padMid: document.querySelector('#pad .mid') as HTMLElement, use: useAbility });
 const ABIL_SEEN = 'trashme-abil';
@@ -1001,6 +1331,10 @@ function levelUp() {
   coop?.bonus(reward); // multiplayer: nel salvadanaio comune
   buzz([40, 60, 40, 60, 120], 0);
   banner(`LIVELLO ${fn.level}!`, `${F.title(fn.level)} · +${fmtKg(reward)} crediti`);
+  if (fn.level >= CRANE.LEVEL && !localStorage.getItem('trashme-gru')) {
+    localStorage.setItem('trashme-gru', '1');
+    banner('GRU SBLOCCATE!', 'Sali sulla pedana GRU dietro le isole ecologiche: solleva gli ingombranti troppo grossi per il tuo attrezzo.');
+  }
   fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 100, 1);
   sfx.reborn();
   hop = 1;
@@ -1431,7 +1765,7 @@ function updatePlayer(dt: number) {
   if (keys.has('d') || keys.has('arrowright')) ix += 1;
   ix += joy.x;
   iz += joy.y;
-  if (!$('shop').hidden) ix = iz = 0; // in officina Bidino sta fermo sulla pedana
+  if (!$('shop').hidden || craneOn) ix = iz = 0; // in officina e alla gru Bidino sta fermo sulla pedana
   if (auto.st) {
     if (ix || iz) {
       auto.st = null;
@@ -1684,7 +2018,7 @@ function updateCamera(dt: number) {
   // con la portata fino al Dysan, poi come prima. small: 0 Bocchetta … 1 da portata 2,6 m in su
   const small = THREE.MathUtils.smoothstep(g.radius, 0.8, 2.6);
   const base = THREE.MathUtils.lerp(2.9, (toolModel?.mount === 'ride' ? 9 : 5.5) + g.radius * 0.7, small);
-  const dist = THREE.MathUtils.lerp(base * zoom * (1 + cam.lift * 6) * (1 + camAim.back), 6.2, benchK); // camAim: inquadra il boss (src/events.ts); benchK: officina
+  const dist = THREE.MathUtils.lerp(THREE.MathUtils.lerp(base * zoom * (1 + cam.lift * 6) * (1 + camAim.back), 6.2, benchK), (15 + Math.hypot(craneView.hx - craneView.mx, craneView.hz - craneView.mz) * 0.45) * (camera.aspect < 1 ? 1.7 : 1), craneK); // in verticale più lontano: il gancio sta in alto // camAim: inquadra il boss (src/events.ts); benchK: officina
   // senza toccare la camera per un po', si rimette dietro a Bidino quando cammina
   if (now - cam.dragAt > 1.5 && P.speed > 1 && !(mouseSuck || keySuck)) {
     const behind = P.h + Math.PI;
@@ -1692,7 +2026,7 @@ function updateCamera(dt: number) {
     d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.yaw += d * Math.min(1, dt * 0.8);
   }
-  const pitch = THREE.MathUtils.lerp(Math.max(0.06, cam.pitch - 0.14 * (1 - small) + cam.lift * (1.2 - cam.pitch) - camAim.tilt), 0.2, benchK);
+  const pitch = THREE.MathUtils.lerp(THREE.MathUtils.lerp(Math.max(0.06, cam.pitch - 0.14 * (1 - small) + cam.lift * (1.2 - cam.pitch) - camAim.tilt), 0.2, benchK), 0.5, craneK);
   cam.target.lerp(_v.set(P.x, groundY(P.x, P.z) + THREE.MathUtils.lerp(0.55, 1.1 + g.radius * 0.08, small), P.z), Math.min(1, dt * 10));
   // all'officina: la camera si mette davanti al banco e lo tiene a sinistra, libero dal pannello (su telefono al centro)
   benchK += ((atBench ? 1 : 0) - benchK) * Math.min(1, dt * 4);
@@ -1701,6 +2035,19 @@ function updateCamera(dt: number) {
     let dy = benchCam.yaw - cam.yaw;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     cam.yaw += dy * benchK * Math.min(1, dt * 5);
+    cam.dragAt = now;
+  }
+  // alla gru: la camera sta dietro al pilone e guarda il gancio
+  craneK += ((craneOn ? 1 : 0) - craneK) * Math.min(1, dt * 3);
+  if (craneK > 0.001) {
+    const V = craneView;
+    // di lato al braccio, dalla parte della pedana: il pilone resta fuori dall'inquadratura
+    const tx = V.mx * 0.25 + V.hx * 0.75, tz = V.mz * 0.25 + V.hz * 0.75;
+    cam.target.lerp(_v.set(tx, groundY(tx, tz) + 1.5, tz), craneK * Math.min(1, dt * 5));
+    const side = ((V.hx - V.mx) * (P.z - V.mz) - (V.hz - V.mz) * (P.x - V.mx)) > 0 ? 1 : -1;
+    let dy = Math.atan2(V.mx - V.hx, V.mz - V.hz) + side * 0.75 - cam.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    cam.yaw += dy * craneK * Math.min(1, dt * 3);
     cam.dragAt = now;
   }
   const cp = Math.cos(pitch);
@@ -1716,7 +2063,7 @@ function updateCamera(dt: number) {
   }
   // inquadratura da film: lo sguardo punta un po' sopra Bidino, che sta nel terzo basso, e lascia vedere l'orizzonte
   // (meno quando la camera sale: recupero a gioco chiuso, boss)
-  camera.lookAt(_v.copy(cam.target).setY(cam.target.y + dist * 0.2 * (1 - Math.min(1, cam.lift * 3)) * (1 - camAim.back)));
+  camera.lookAt(_v.copy(cam.target).setY(cam.target.y + dist * 0.2 * (1 - Math.min(1, cam.lift * 3)) * (1 - camAim.back) * (1 - craneK * 0.8)));
   const wantFov = 55 + fov + (frenzy > 0 ? 6 : 0);
   if (Math.abs(camera.fov - wantFov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 6);
@@ -1734,8 +2081,9 @@ function updateCamera(dt: number) {
     sc.updateProjectionMatrix();
   }
   const texel = (half * 2) / sun.shadow.mapSize.x;
-  const fx = Math.round(P.x / texel) * texel, fz = Math.round(P.z / texel) * texel;
-  sun.target.position.set(fx, groundY(P.x, P.z), fz);
+  const ox = craneK > 0.5 ? craneView.hx : P.x, oz = craneK > 0.5 ? craneView.hz : P.z; // alla gru le ombre seguono il gancio
+  const fx = Math.round(ox / texel) * texel, fz = Math.round(oz / texel) * texel;
+  sun.target.position.set(fx, groundY(ox, oz), fz);
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 250);
 }
 
@@ -2653,6 +3001,7 @@ function frame(t: number) {
     mark('pre');
     updatePlayer(dt);
     updateBench();
+    updateCranes(dt);
     if (!coop) surprise.update(dt); // eventi a sorpresa e boss (non in multiplayer)
     mark('player');
     updateRobots(dt);
@@ -3000,6 +3349,7 @@ if (COOP)
       return true;
     },
     robots: () => robos.map((r) => ({ x: r.x, z: r.z, nozzle: r.model.nozzle })),
+    crane: remoteCrane,
     makeChar: makeCharFor,
     makeTool: (id) => {
       const t = makeTool(id);
@@ -3037,5 +3387,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, cranes, enterCrane, exitCrane, craneAct, TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

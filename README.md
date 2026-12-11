@@ -12,6 +12,12 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
+- Gru (`src/crane.ts`, livello 8): una dietro ogni isola ecologica tranne quella del rifugio, con pedana GRU e pressa.
+  Sali sulla pedana: WASD/frecce (joystick) girano il braccio e spostano il carrello, Spazio (AGGANCIA) cala
+  l'elettromagnete e aggancia un rifiuto da forza 3 in su, fino a forza attrezzo + 2; sopra la pressa Spazio (MOLLA)
+  lo lascia cadere: crediti come uno scarico (senza combo), balle sulla pila, album, missioni, xp. Esc esce; se il
+  carico è ancora appeso la gru lo porta da sola nella pressa. Coop: la posa va agli altri (`crane`, ~8/s), chi la
+  vede guidata non può salirci, i crediti vanno nella cassa comune (`lift`, secchiello 8 t a 400 kg/s sul server).
 - Piante e oggetti di scena Quaternius (CC0, `src/models/quaternius.ts`): `art/models/nature.glb` e `props.glb`, fatti da
   `bun run prep` (`tools/prep.ts`) dai pack in `~/Downloads/quaternius` (Stylized Nature MegaKit, Fantasy Props MegaKit,
   versioni Standard gratuite). Si caricano dopo l'avvio: querce, abeti e salici diventano CommonTree, Pine e TwistedTree

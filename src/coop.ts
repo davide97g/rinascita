@@ -171,6 +171,8 @@ export type CoopCtx = {
   fly: (it: Item, to: () => THREE.Vector3) => boolean;
   /** Robot in scena (per far volare verso di loro i raccolti dei robot dell'host). */
   robots: () => { x: number; z: number; nozzle: THREE.Object3D }[];
+  /** Un altro giocatore guida una gru: c = isola, y/r/h = posa, k = tipo del carico (-1 niente). */
+  crane: (pid: string, nick: string, m: { c: number; y: number; r: number; h: number; k: number }) => void;
   makeChar: (id: string, hat: string, paint: string) => CharModel;
   makeTool: (id: string) => ToolModel;
   dust: (p: THREE.Vector3, size: number, n: number) => void;
@@ -217,7 +219,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
     for (const c of inflight.values()) s += c;
     return s;
   };
-  function sendEarn(t: 'unload' | 'bonus' | 'robots', body: Record<string, number>, c: number) {
+  function sendEarn(t: 'unload' | 'bonus' | 'robots' | 'lift', body: Record<string, number>, c: number) {
     if (!online) return false;
     const n = ++seq;
     inflight.set(n, c);
@@ -417,6 +419,12 @@ export function createCoop(ctx: CoopCtx, param: string) {
           r.buf.push({ t, x, z, h, f });
           if (r.buf.length > 12) r.buf.shift();
         }
+        break;
+      }
+      case 'crane': {
+        const p = players.find((x) => x.pid === m.i);
+        if (typeof m.c === 'number' && m.c >= 0) ctx.crane(m.i, p?.nick || 'un altro', { c: m.c, y: +m.y || 0, r: +m.r || 0, h: +m.h || 0, k: m.k | 0 });
+        else ctx.crane(m.i, p?.nick || 'un altro', { c: -1, y: 0, r: 0, h: 0, k: -1 });
         break;
       }
       case 'rm':
@@ -772,6 +780,15 @@ export function createCoop(ctx: CoopCtx, param: string) {
       if (acc.uKg <= 0) return;
       if (sendEarn('unload', { kg: acc.uKg, c: acc.uC }, acc.uC)) acc.uKg = acc.uC = 0;
       else setTimeout(() => this.unloadDone(), 1500);
+    },
+    /** Gru: il carico è finito nella pressa (kg e crediti già messi in s.kg). */
+    lift(kg: number, c: number) {
+      if (!(kg > 0)) return;
+      if (!sendEarn('lift', { kg, c }, c)) setTimeout(() => this.lift(kg, c), 1500);
+    },
+    /** Gru guidata adesso (posa, ~8 al secondo) o lasciata (null). */
+    crane(st: { c: number; y: number; r: number; h: number; k: number } | null) {
+      send(st ? { t: 'crane', c: st.c, y: +st.y.toFixed(3), r: +st.r.toFixed(2), h: +st.h.toFixed(2), k: st.k } : { t: 'crane', c: -1 });
     },
     /** Premi locali (livello, missione, rifiuto d'oro). */
     bonus(c: number) {
