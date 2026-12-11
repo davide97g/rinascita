@@ -21,7 +21,7 @@ import { CHEST_REWARD, FOG, PLACE_REWARD, createExplore, freshExplore, type Expl
 import { CRANE, CraneCtl, buildCrane, buildCranePad, buildHopper, poseCrane, type CraneModel } from './crane';
 import { BENCH_PAD, PROP_COLLIDERS, buildWorkshop, updateWorkshops, workshopProps } from './workshop';
 import { updateLook } from './trashLook';
-import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
+import { AB_TRACKS, ABILITIES, RANKS, abIcon, abLv, abMods, abSum, createAbilities, MAGNET, rankOf, shockRadius, type AbilityId, type AbTrack } from './abilities';
 import { createNature } from './nature';
 import { loadQuaternius } from './models/quaternius';
 import { trashGeometry, trashMaterial } from './models/trash';
@@ -47,6 +47,8 @@ import { PRESTIGE_AT, activePlace, hereName, italyNext, nextName, activeWorld, a
 import { fetchPlace, luogoParam, placeParam } from './real/client';
 import { createBuildings } from './real/buildings';
 import { createSigns, layoutSigns } from './real/signs';
+import { askName, createMapView, type MapPlayer } from './mapView';
+import { nick as savedNick, setNick } from './dailyBoard';
 import { pickPlace } from './real/picker';
 import { placeId, type PlaceData } from './real/place';
 import { applySky, createScenery } from './scenery';
@@ -666,6 +668,10 @@ const joy = { x: 0, y: 0 };
 addEventListener('keydown', (e) => {
   if ((!started && !daily.active) || (e.target as HTMLElement)?.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
+  if (mapView.isOpen) {
+    if (k === 'tab' || k === 'escape') (e.preventDefault(), mapView.close());
+    return;
+  }
   // officina aperta: Bidino resta fermo, i tasti muovono la selezione nel menu
   if (!$('shop').hidden) {
     if (shopKey(k, e.repeat)) e.preventDefault();
@@ -689,7 +695,13 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
   }
   if (daily.active) return void (k === 'm' && muteBtn()); // nella Sfida del giorno niente shop né Autista
-  if (k === 'b' || k === 'tab') {
+  if (k === 'tab') {
+    // mappa grande, ovunque (src/mapView.ts)
+    e.preventDefault();
+    mapView.toggle();
+    return;
+  }
+  if (k === 'b') {
     e.preventDefault();
     if ($('shop').hidden) toast('Si compra in officina: al rifugio e accanto a ogni isola ecologica.');
     else closeShop();
@@ -789,7 +801,7 @@ if (hasPad) {
 }
 const sucking = () => $('shop').hidden && !craneOn && ((hasPad ? padSuck : mouseSuck || keySuck) || bot.on);
 // abilità attive (src/abilities.ts): bottoni nel dock e nella barra del telefono, effetti qui sotto
-const abil = createAbilities({ scene, dock: $('dock'), padMid: document.querySelector('#pad .mid') as HTMLElement, use: useAbility });
+const abil = createAbilities({ scene, dock: $('dock'), padMid: document.querySelector('#pad .mid') as HTMLElement, use: useAbility, levels: () => s.ab });
 const ABIL_SEEN = 'trashme-abil';
 function useAbility(id: AbilityId) {
   if (!started || !toolModel) return false;
@@ -798,10 +810,14 @@ function useAbility(id: AbilityId) {
   if (id === 'magnete') {
     sfx.magnet();
     buzz(40, 0);
+    const rk = rankOf(s.ab, 'magnete');
+    if (rk >= 2) fx.confetti(at.clone().setY(at.y + 1.2), 30 + rk * 25, 0.6 + rk * 0.1);
+    if (rk >= 3) shake = Math.min(1, shake + 0.2 + rk * 0.05);
     return true;
   }
   // onda d'urto: tutto quello che c'è nel raggio, anche un livello sopra l'attrezzo, finché ci sta nel cestino
-  const R = shockRadius(g.radius);
+  const md = abMods(s.ab), rk = rankOf(s.ab, 'onda');
+  const R = shockRadius(g.radius) * md.ondaR;
   let space = g.bin - s.bin;
   for (const f of flyers) if (f.by === 'me') space -= f.kg;
   if (space <= g.bin * 0.01) {
@@ -811,21 +827,24 @@ function useAbility(id: AbilityId) {
   }
   const cand: Item[] = [];
   field.near(P.x, P.z, R, (it) => {
-    if (TRASH[it.kind].tier <= g.tier + 1 && Math.hypot(it.x - P.x, it.z - P.z) <= R) cand.push({ ...it });
+    if (TRASH[it.kind].tier <= g.tier + md.ondaTier && Math.hypot(it.x - P.x, it.z - P.z) <= R) cand.push({ ...it });
   });
   cand.sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z));
   const nz = toolModel.nozzle, to = () => nz.getWorldPosition(new THREE.Vector3());
   let n = 0;
   for (const it of cand) {
-    if (n >= SHOCK_MAX) break;
+    if (n >= md.ondaMax) break;
     const kg = TRASH[it.kind].kg;
     if (kg > space && (n > 0 || s.bin > 0 || kg > g.bin * 1.5)) continue;
-    launch(it, 'me', to, g.pull * 4, R, g.tier + 1);
+    launch(it, 'me', to, g.pull * 4, R, g.tier + md.ondaTier);
     space -= kg;
     n++;
   }
   abil.shockwave(at, R);
-  shake = Math.min(1, shake + 0.7);
+  shake = Math.min(1.6, shake + 0.7 + rk * 0.12);
+  // ranghi alti: l'onda diventa una festa di paese
+  if (rk >= 2) fx.confetti(at.clone().setY(at.y + 1), 40 + rk * 30, 0.8 + rk * 0.15);
+  if (rk >= 4) for (let i = 0; i < rk - 2; i++) fireworks.launch(P.x + (Math.random() - 0.5) * R, at.y, P.z + (Math.random() - 0.5) * R, 8 + Math.random() * 10);
   toolKick = 1;
   sfx.shock();
   buzz([50, 30, 90], 0);
@@ -1737,9 +1756,10 @@ function updatePlayer(dt: number) {
   }
   const magnet = abil.active('magnete');
   if (magnet) {
-    g.radius *= MAGNET.radius;
-    g.flow *= MAGNET.flow;
-    g.pull *= MAGNET.pull;
+    const md = abMods(s.ab);
+    g.radius *= MAGNET.radius * md.magR;
+    g.flow *= MAGNET.flow * md.magPull;
+    g.pull *= MAGNET.pull * md.magPull;
   }
   const reach = magnet ? 0 : 0.45; // col magnete il risucchio è tutto attorno a Bidino, non davanti
   let ix = 0, iz = 0;
@@ -2341,10 +2361,10 @@ function affordable() {
 }
 
 // ---------- shop ----------
-type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'personaggi' | 'stile' | 'album' | 'trofei' | 'mappa';
+type Tab = 'attrezzi' | 'potenzia' | 'abilita' | 'robot' | 'bonus' | 'personaggi' | 'stile' | 'album' | 'trofei' | 'mappa';
 let tab: Tab = 'attrezzi';
-const TAB_GROUPS: [string, Tab[]][] = [['Compra', ['attrezzi', 'potenzia', 'robot', 'bonus', 'personaggi', 'stile']], ['Diario', ['album', 'trofei', 'mappa']]];
-const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['stile', 'Stile'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
+const TAB_GROUPS: [string, Tab[]][] = [['Compra', ['attrezzi', 'potenzia', 'abilita', 'robot', 'bonus', 'personaggi', 'stile']], ['Diario', ['album', 'trofei', 'mappa']]];
+const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['abilita', 'Abilità'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['stile', 'Stile'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
 function openShop() {
   $('shop').hidden = false;
   keys.clear();
@@ -2522,6 +2542,29 @@ function renderShopPane(force: boolean) {
     for (const tr of TRACKS) {
       const lv = G.trackLv(s, tr.id), max = lv >= tr.max, c = G.trackCost(s, tr);
       row({ title: tr.name, n: `liv. ${lv}`, desc: tr.desc, btn: max ? 'Al massimo' : fmtKg(c), cost: max ? undefined : c, dis: max, on: () => (coop ? coopBuy('track', tr.id, () => (sfx.buy(), renderToolCard())) : G.buyTrack(s, tr) ? (sfx.buy(), renderToolCard(), save()) : sfx.cantAfford()) });
+    }
+  } else if (tab === 'abilita') {
+    // Magnete e Onda d'urto: livelli separati, ranghi sempre più tamarri (src/abilities.ts)
+    for (const a of ABILITIES) {
+      const sum = abSum(s.ab, a.id), rk = rankOf(s.ab, a.id), nx = RANKS[rk + 1];
+      const open = abil.unlocked(a.id);
+      note(open
+        ? `${a.name.toUpperCase()} (${a.key}) · rango ${RANKS[rk].name.toUpperCase()} · ${sum} livelli${nx ? ` · ${nx.name} a ${nx.at}` : ' · rango massimo'}`
+        : `${a.name.toUpperCase()}: si sblocca con un attrezzo di forza ${a.tier}.`);
+      for (const tr of AB_TRACKS) {
+        if (tr.ab !== a.id) continue;
+        const lv = abLv(s.ab, tr.id), max = lv >= tr.max, c = G.abCostFor(s, tr);
+        row({
+          pic: abIcon(a.id, rk), title: tr.name, n: `liv. ${lv}/${tr.max}`, desc: tr.desc, btn: !open ? 'Bloccato' : max ? 'Al massimo' : fmtKg(c), cost: !open || max ? undefined : c, dis: !open || max, cls: open ? '' : 'locked',
+          on: () => {
+            const before = rankOf(s.ab, a.id);
+            const done = () => abUpgraded(tr, before);
+            if (coop) coopBuy('abil', tr.id, done);
+            else if (G.buyAb(s, tr)) (done(), save());
+            else sfx.cantAfford();
+          },
+        });
+      }
     }
   } else if (tab === 'robot') {
     const open = G.zonesOpen(field);
@@ -2723,6 +2766,58 @@ function renderShopPane(force: boolean) {
   }
 }
 /** Multiplayer: l'acquisto passa dal server (salvadanaio comune, sì o no); poi gli stessi effetti del gioco da soli. */
+// ---------- livello di un'abilità: scritta tamarra al centro, coriandoli, e fuochi quando sale di rango ----------
+const tamarroCss = document.createElement('style');
+tamarroCss.textContent = `
+.tamarro { position: fixed; left: 50%; top: 30%; z-index: 60; transform: translate(-50%, -50%); text-align: center; pointer-events: none; animation: tmIn 1.9s cubic-bezier(.2,1.6,.4,1) forwards; }
+.tamarro b, .tamarro i { display: block; font: 900 clamp(38px, 8vw, 84px)/0.95 var(--head); text-transform: uppercase; letter-spacing: .04em; font-style: italic;
+  background: linear-gradient(95deg, #ff47d1, #ffc24a 35%, #47e3ff 70%, #8cff47); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 10px #ff47d1aa) drop-shadow(0 4px 0 #1b1309); animation: tmHue 0.9s linear infinite; }
+.tamarro i { font-size: clamp(30px, 6vw, 60px); }
+.tamarro small { display: inline-block; margin-top: 10px; font: 800 14px var(--mono); color: #fff; background: #000c; padding: 5px 10px; border: 1px solid #ff47d1; letter-spacing: .1em; text-transform: uppercase; }
+.tamarro.rank b { font-size: clamp(48px, 11vw, 120px); }
+.tm-flash { position: fixed; inset: 0; z-index: 59; pointer-events: none; background: radial-gradient(circle, #ff47d155, #47e3ff22 40%, transparent 70%); animation: tmFlash .7s ease-out forwards; }
+@keyframes tmIn { 0% { transform: translate(-50%, -50%) scale(2.6) rotate(-8deg); opacity: 0; } 12% { opacity: 1; } 30% { transform: translate(-50%, -50%) scale(1) rotate(-3deg); } 34% { transform: translate(-49%, -51%) scale(1.05) rotate(-2deg); } 38% { transform: translate(-51%, -49%) scale(1) rotate(-3deg); } 82% { opacity: 1; transform: translate(-50%, -50%) scale(1.02) rotate(-3deg); } 100% { opacity: 0; transform: translate(-50%, -60%) scale(.9) rotate(-3deg); } }
+@keyframes tmHue { to { filter: hue-rotate(360deg) drop-shadow(0 0 10px #ff47d1aa) drop-shadow(0 4px 0 #1b1309); } }
+@keyframes tmFlash { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tamarro, .tamarro b, .tamarro i { animation: none; } }`;
+document.head.appendChild(tamarroCss);
+let tamarroEl: HTMLElement | null = null;
+function tamarro(big: string, sub: string, small: string, rank: boolean) {
+  tamarroEl?.remove();
+  const el = document.createElement('div');
+  el.className = 'tamarro' + (rank ? ' rank' : '');
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<b></b><i></i><small></small>';
+  (el.querySelector('b') as HTMLElement).textContent = big;
+  (el.querySelector('i') as HTMLElement).textContent = sub;
+  (el.querySelector('small') as HTMLElement).textContent = small;
+  document.body.appendChild(el);
+  tamarroEl = el;
+  const fl = document.createElement('div');
+  fl.className = 'tm-flash';
+  document.body.appendChild(fl);
+  setTimeout(() => el.remove(), 1950);
+  setTimeout(() => fl.remove(), 750);
+}
+function abUpgraded(tr: AbTrack, rankBefore: number) {
+  const a = ABILITIES.find((x) => x.id === tr.ab)!, lv = abLv(s.ab, tr.id), rk = rankOf(s.ab, tr.ab);
+  const at = new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.4, P.z);
+  sfx.upgrade();
+  buzz([30, 20, 60], 0);
+  shake = Math.min(1.2, shake + 0.35);
+  fx.confetti(at, 90 + rk * 20, 1.1);
+  sparks.burst(at, 40, 'metal', 1.2);
+  if (rk > rankBefore) {
+    tamarro(`Rango ${RANKS[rk].name}!`, a.name, `${tr.name} liv. ${lv}`, true);
+    sfx.bigOne();
+    shake = 1.3;
+    for (let i = 0; i < 4 + rk * 2; i++) {
+      const ang = Math.random() * Math.PI * 2, r = 6 + Math.random() * 14, x = P.x + Math.cos(ang) * r, z = P.z + Math.sin(ang) * r;
+      fireworks.launch(x, groundY(x, z), z, 10 + Math.random() * 14);
+    }
+  } else tamarro(`${a.name} liv. ${abSum(s.ab, tr.ab)}`, tr.name, tr.desc, false);
+}
 function coopBuy(k: Parameters<Coop['buy']>[0], id: string, done: () => void, zone?: number) {
   void coop!.buy(k, id, zone).then((ok) => {
     if (ok) done();
@@ -2731,10 +2826,66 @@ function coopBuy(k: Parameters<Coop['buy']>[0], id: string, done: () => void, zo
     hud();
   });
 }
-function drawMap() {
-  const cv = document.getElementById('map') as HTMLCanvasElement | null;
+// ---------- mappa grande (Tab o bottone Mappa), cambio nome, raggiungi un giocatore ----------
+const mapView = createMapView({
+  draw: (cv, hl) => drawMap(cv, hl),
+  players: () => (coop ? coop.remotes().filter((r) => r.seen).map((r) => ({ pid: r.pid, nick: r.nick, x: r.x, z: r.z })) : []),
+  half: HALF,
+  world: WORLD,
+  me: () => (coop?.myNick() || savedNick() || 'senza nome'),
+  rename: () => void rename(),
+  go: (p) => goTo(p),
+  title: () => hereName(),
+  opened: (on) => {
+    if (on) keys.clear();
+    keySuck = mouseSuck = false;
+  },
+});
+async function rename() {
+  const cur = coop?.myNick() || savedNick() || '';
+  const n = await askName(cur);
+  if (!n || n === cur) return;
+  setNick(n);
+  coop?.rename(n);
+  toast(`Ora sei ${n}`);
+}
+/** Bidino arriva in un lampo accanto a un altro giocatore. */
+function goTo(p: MapPlayer) {
+  if (craneOn) exitCrane();
+  if (!$('shop').hidden) closeShop();
+  dust(new THREE.Vector3(P.x, groundY(P.x, P.z) + 0.5, P.z), 1.4, 6);
+  let best: [number, number] | null = null;
+  for (let k = 0; k < 12 && !best; k++) {
+    const a = (k / 12) * Math.PI * 2 + Math.random(), r = 2.6 + (k >> 2);
+    const [x, z] = collide(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r, 0.6);
+    if (Math.hypot(x - p.x, z - p.z) < 6) best = [x, z];
+  }
+  const [x, z] = best ?? collide(p.x, p.z + 2, 0.6);
+  P.x = x;
+  P.z = z;
+  P.vx = P.vz = P.speed = 0;
+  P.h = Math.atan2(p.x - x, p.z - z);
+  cam.yaw = P.h + Math.PI;
+  cam.target.set(x, groundY(x, z) + 1.5, z);
+  const at = new THREE.Vector3(x, groundY(x, z) + 1.2, z);
+  fx.confetti(at, 70, 0.9);
+  dust(at, 1.4, 6);
+  shake = Math.min(1, shake + 0.35);
+  sfx.reborn();
+  const fl = document.createElement('div');
+  fl.className = 'tm-flash';
+  document.body.appendChild(fl);
+  setTimeout(() => fl.remove(), 750);
+  toast(`Eccoti accanto a ${p.nick}`);
+}
+$('mapBtn').addEventListener('click', () => mapView.toggle());
+
+/** Mappa del mondo su un canvas (scheda Mappa dell'officina o mappa grande, src/mapView.ts): disegna in un
+ * quadrato da 460 unità scalato al canvas. hl: giocatore sotto il puntatore / scelto. */
+function drawMap(cv = document.getElementById('map') as HTMLCanvasElement | null, hl: { hover?: string | null; sel?: string | null; t?: number } = {}) {
   if (!cv) return;
-  const c = cv.getContext('2d')!, W = cv.width;
+  const c = cv.getContext('2d')!, W = 460;
+  c.setTransform(cv.width / W, 0, 0, cv.width / W, 0, 0);
   const img = c.createImageData(N, N);
   for (let j = 0; j < N; j++)
     for (let i = 0; i < N; i++) {
@@ -2815,6 +2966,37 @@ function drawMap() {
     c.fillStyle = '#f4ead8';
     c.fillText(label, x, y - 10);
   }
+  // gli altri della partita insieme: un pallino col loro colore e il nome
+  if (coop) {
+    c.font = '800 12px "Barlow", system-ui, sans-serif';
+    c.textAlign = 'center';
+    for (const r of coop.remotes()) {
+      if (!r.seen) continue;
+      const x = toPx(r.x), y = toPx(r.z), on = hl.hover === r.pid || hl.sel === r.pid;
+      const col = `hsl(${Math.round(hash(r.pid.length, r.pid.charCodeAt(0) + r.pid.charCodeAt(1) * 7) * 360)}, 85%, 60%)`;
+      if (on) {
+        const k = ((hl.t ?? 0) * 1.6) % 1;
+        c.strokeStyle = `rgba(255, 255, 255, ${1 - k})`;
+        c.lineWidth = 2.5;
+        c.beginPath();
+        c.arc(x, y, 9 + k * 16, 0, 7);
+        c.stroke();
+      }
+      c.fillStyle = col;
+      c.strokeStyle = '#1f2430';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.arc(x, y, on ? 8 : 6, 0, 7);
+      c.fill();
+      c.stroke();
+      const label = on ? `${r.nick} · raggiungi` : r.nick;
+      c.lineWidth = 3.5;
+      c.strokeStyle = 'rgba(20, 16, 12, 0.9)';
+      c.strokeText(label, x, y - 12);
+      c.fillStyle = on ? '#fff' : '#f4ead8';
+      c.fillText(label, x, y - 12);
+    }
+  }
   c.fillStyle = '#ff5a4a';
   c.strokeStyle = '#fff';
   c.lineWidth = 3;
@@ -2822,6 +3004,12 @@ function drawMap() {
   c.arc(toPx(P.x), toPx(P.z), 7, 0, 7);
   c.fill();
   c.stroke();
+  // la direzione in cui guarda Bidino
+  c.fillStyle = '#fff';
+  c.beginPath();
+  const fx0 = toPx(P.x) + Math.sin(P.h) * 13, fz0 = toPx(P.z) + Math.cos(P.h) * 13;
+  c.arc(fx0, fz0, 2.5, 0, 7);
+  c.fill();
 }
 
 // ---------- miniature dei modelli per lo shop ----------
@@ -3558,6 +3746,7 @@ async function boot() {
 if (COOP)
   coop = createCoop({
     scene, field, P, groundY, toast, sideNote, dust,
+    pickPlayer: (pid, me) => (me ? void rename() : mapView.open(pid)),
     s: () => s,
     hide: abstractItem,
     fly: (it, to) => {

@@ -183,6 +183,18 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
     `bun tools/real-places.ts 12` rifà l'elenco dei posti dalle tile.
   - Mappe © OpenStreetMap contributors, OpenMapTiles; rilievo Terrarium (Mapzen, AWS Open Data).
 
+- Abilità a livelli (`src/abilities.ts`, scheda Abilità dell'officina): Magnete e Onda d'urto hanno potenziamenti
+  separati (Magnete: raggio, durata, forza, ricarica; Onda: raggio, pezzi per colpo, ricarica, forza oltre
+  l'attrezzo). Non ripartono cambiando attrezzo, solo cambiando mondo. La somma dei livelli dà il rango (Base,
+  Turbo, Mega, Ultra, Giga, Tamarro supremo, Leggenda del parcheggio): colori e numero degli anelli, coriandoli e
+  fuochi a ogni colpo; ogni livello fa la scritta tamarra al centro, un rango nuovo anche i fuochi d'artificio. In
+  partita insieme li compra il server (`buy` `abil`) e li tiene per giocatore.
+- Mappa grande ovunque (`src/mapView.ts`): tasto Tab o bottone Mappa in alto. In partita insieme si vedono gli altri:
+  passandoci sopra si accendono, toccandoli (o dalla lista accanto, o dalla lista della stanza in basso) chiede
+  "Raggiungi X?" e Bidino arriva accanto in un lampo. Da lì, o toccando il proprio nome nella lista della stanza,
+  "Cambia nome" a partita in corso (messaggio `nick` al server: etichette, lista e classifica si aggiornano per
+  tutti; il nome resta anche per le classifiche del sito).
+
 ## Comandi
 
 - `bun run dev` — build + http://localhost:5297 (il salvataggio online usa `bun ../../videogiochi/scores/server.ts` su :8790,

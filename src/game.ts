@@ -1,4 +1,5 @@
 // Stato e regole di Trash-Me: soldi (kg riciclati), attrezzi, potenziamenti, robot per zona, salvataggio.
+import { abCost, abLv, type AbLevels, type AbTrack } from './abilities';
 import { freshExplore, type ExploreState } from './explore';
 // Il mondo (cosa è stato raccolto) vive in Field; qui c'è l'economia.
 import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONES, type Bot, type Tier, type Tool, type Track } from './data';
@@ -32,6 +33,7 @@ export type State = {
   surprise: Surprise; // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
   world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
   style: Style; // cappello, vernice, scia (src/cosmetics.ts); i salvataggi vecchi prendono il default
+  ab?: AbLevels; // potenziamenti di Magnete e Onda d'urto (src/abilities.ts); si azzerano cambiando mondo
   explore?: ExploreState; // luoghi scoperti, casse aperte, mappa svelata (src/explore.ts); si azzera cambiando mondo
   place?: RealPlace; // luogo vero d'Italia in cui si gioca (src/real), dopo i mondi a tema; assente nei mondi a tema
   italia?: RealPlace[]; // luoghi veri già puliti (si accendono sulla mappa e sbloccano i vicini)
@@ -60,6 +62,7 @@ export function fresh(): State {
     style: freshStyle(),
     pressed: [],
     explore: freshExplore(),
+    ab: {},
     fieldV: FIELD_V,
   };
 }
@@ -137,6 +140,15 @@ export function buyTrack(s: State, tr: Track) {
   if (trackLv(s, tr.id) >= tr.max || s.kg < c) return false;
   s.kg -= c;
   s.tracks[tr.id] = trackLv(s, tr.id) + 1;
+  return true;
+}
+export const abCostFor = (s: State, tr: AbTrack) => abCost(tr, abLv(s.ab, tr.id), toolScale(s));
+/** Un livello in più a un potenziamento del Magnete o dell'Onda d'urto. */
+export function buyAb(s: State, tr: AbTrack) {
+  const lv = abLv(s.ab, tr.id), c = abCostFor(s, tr);
+  if (lv >= tr.max || s.kg < c) return false;
+  s.kg -= c;
+  s.ab = { ...s.ab, [tr.id]: lv + 1 };
   return true;
 }
 export function buyTool(s: State, t: Tool) {

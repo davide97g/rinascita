@@ -72,7 +72,12 @@ export function setNick(v: string) {
   if (!n) return;
   const id = playerId();
   try {
-    localStorage.setItem('vg-player', JSON.stringify({ id, nick: n }));
+    // tiene gli altri campi del portale (avatar…), cambia solo il nome
+    let old: Record<string, unknown> = {};
+    try {
+      old = JSON.parse(localStorage.getItem('vg-player') || '{}') || {};
+    } catch {}
+    localStorage.setItem('vg-player', JSON.stringify({ ...old, id, nick: n }));
   } catch {}
   if (OFFLINE) return;
   void fetch(`${API}/players/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nick: n }) }).catch(() => {});

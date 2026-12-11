@@ -208,6 +208,8 @@ export type CoopCtx = {
   bale: (x: number, z: number) => void;
   confetti: (p: THREE.Vector3, n: number) => void;
   toast: (t: string) => void;
+  /** Tocco su un giocatore nella lista della stanza: gli altri si cercano sulla mappa, il proprio nome si cambia. */
+  pickPlayer?: (pid: string, me: boolean) => void;
   sideNote: (label: string, name: string, desc: string, icon?: string) => void;
   /** La squadra parte per il mondo `w` (by: chi l'ha deciso; vuoto se si rientra solo nel mondo giusto): ricaricare lì. */
   moved: (w: number, by: string, url: string) => void;
@@ -408,6 +410,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
         s.tools = m.tools.slice();
         s.tool = m.tool;
         s.tracks = { ...s.tracks, ...m.tracks };
+        if (m.ab && typeof m.ab === 'object') s.ab = { ...m.ab };
         s.chars = m.chars.slice();
         s.char = m.char;
         const st = styleOf(s);
@@ -510,7 +513,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
 
   // ---------- acquisti: il server dice sì o no ----------
   const buys = new Map<number, (ok: boolean) => void>();
-  function buy(k: 'tool' | 'track' | 'bot' | 'perk' | 'char' | 'style', id: string, zone = 0): Promise<boolean> {
+  function buy(k: 'tool' | 'track' | 'abil' | 'bot' | 'perk' | 'char' | 'style', id: string, zone = 0): Promise<boolean> {
     if (!online) {
       ctx.toast('Non sei collegato: riprova tra un attimo');
       return Promise.resolve(false);
@@ -722,7 +725,18 @@ export function createCoop(ctx: CoopCtx, param: string) {
       d.innerHTML = '<i></i><span></span><b></b>';
       (d.querySelector('span') as HTMLElement).textContent = p.nick + (p.pid === you ? ' (tu)' : '') + (p.pid === host && Object.keys(ctx.s().bots).length ? ' ⚙' : '');
       (d.querySelector('b') as HTMLElement).textContent = fmtKg(p.kg);
-      d.title = p.pid === host ? 'i robot girano sul suo dispositivo' : '';
+      d.title = p.pid === you ? 'Tocca per cambiare nome' : p.online ? `Tocca per trovare ${p.nick} sulla mappa` : p.pid === host ? 'i robot girano sul suo dispositivo' : '';
+      if (ctx.pickPlayer && (p.pid === you || p.online)) {
+        d.setAttribute('role', 'button');
+        d.tabIndex = 0;
+        d.style.cursor = 'pointer';
+        const pick = (e: Event) => {
+          e.stopPropagation();
+          ctx.pickPlayer!(p.pid, p.pid === you);
+        };
+        d.addEventListener('click', pick);
+        d.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && pick(e));
+      }
       list.appendChild(d);
     }
     if (robotsKg > 0) {
@@ -891,6 +905,11 @@ export function createCoop(ctx: CoopCtx, param: string) {
     players: () => players,
     you: () => you,
     /** Per i test headless: dove sono gli altri. */
+    /** Cambia il proprio nome a partita in corso: il server lo manda a tutti (etichette, lista, classifica). */
+    rename(n: string) {
+      send({ t: 'nick', nick: n });
+    },
+    myNick: () => players.find((p) => p.pid === you)?.nick ?? '',
     remotes: () => [...remotes.values()].map((r) => ({ pid: r.pid, nick: r.nick, x: r.x, z: r.z, f: r.f, seen: r.seen, model: !!r.root?.visible })),
     leave,
   };
