@@ -9,7 +9,7 @@ import { BOTS, MAT, PERKS, STATIONS, STATION_R, TOOLS, TRACKS, TRASH, ZONES, typ
 import { BIG_BASE, Field, HALF, N, WORLD, cellOf, hash, isBig, zoneAt, zoneDist, type Item } from './field';
 import * as G from './game';
 import { fmtKg, fmtTime } from './format';
-import { getVolume, hasTracks, initAudio, isMuted, setDrive, setLife, setMood, setSuck, setVolume, sfx, toggleMute } from './audio';
+import { getVolume, hasTracks, initAudio, musicDebug, isMuted, setDrive, setLife, setMood, setSuck, setVolume, sfx, toggleMute } from './audio';
 import { setNight } from './audio';
 import { createTerrain, groundY } from './terrain';
 import { createTrashView } from './trashView';
@@ -3025,5 +3025,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

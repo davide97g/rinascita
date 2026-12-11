@@ -188,12 +188,14 @@ export const getVolume = (which: 'music' | 'sfx') => vol[which];
 // rallentato e ovattato di notte, più svelto nella sfida. Fra due momenti sullo stesso nastro il cambio è una
 // scivolata di velocità; con nastri diversi una dissolvenza. Senza tracks.json resta il synth.
 export type Mood = 'tema' | 'notte' | 'sfida';
-type TrackDef = { file?: string; from?: Mood; loopStart?: number; loopEnd?: number; rate?: number; lowpass?: number; gain?: number };
-type Deck = { src: AudioBufferSourceNode; g: GainNode; buf: AudioBuffer };
+type TrackDef = { file?: string; from?: Mood; loopStart?: number; loopEnd?: number; loops?: number; rate?: number; lowpass?: number; gain?: number; playlist?: TrackDef[] };
+/** pos: secondi di nastro suonati (circa, seguendo la velocità); end: dove passare al prossimo brano della scaletta. */
+type Deck = { src: AudioBufferSourceNode; g: GainNode; buf: AudioBuffer; pos: number; end: number };
 const buffers = new Map<string, AudioBuffer>();
 let defs: Partial<Record<Mood, TrackDef>> = {};
 let trackBus: GainNode | null = null, trackFilter: BiquadFilterNode | null = null, moodFilter: BiquadFilterNode | null = null;
 let mood: Mood = 'tema', playing: Mood | null = null, deck: Deck | null = null;
+let plIdx = 0; // brano della scaletta del giorno ("playlist" in tracks.json): si alternano
 async function loadTracks() {
   if (!ctx) return;
   try {
@@ -213,7 +215,7 @@ async function loadTracks() {
   trackBus.gain.value = TRACK * curve(vol.music);
   moodFilter.connect(trackFilter).connect(trackBus).connect(master);
   setLife(life);
-  const files = new Set(Object.values(defs).map((d) => d?.file).filter(Boolean) as string[]);
+  const files = new Set(Object.values(defs).flatMap((d) => [d?.file, ...(d?.playlist || []).map((e) => e.file)]).filter(Boolean) as string[]);
   await Promise.all([...files].map(async (f) => {
     try {
       const data = await (await fetch('music/' + f)).arrayBuffer();
@@ -223,14 +225,21 @@ async function loadTracks() {
   pickTrack(true);
 }
 /** Il brano di un momento: file, loop, velocità, filtro (seguendo "from"). */
-function resolve(m: Mood): (TrackDef & { buf: AudioBuffer }) | null {
+function resolve(m: Mood): (TrackDef & { buf: AudioBuffer; list: boolean }) | null {
   let d = defs[m];
   if (!d) return m === 'tema' ? null : resolve('tema');
   const own = { rate: d.rate, lowpass: d.lowpass, gain: d.gain };
   for (let i = 0; d?.from && i < 3; i++) d = { ...defs[d.from], ...own };
+  let list = false;
+  if (d?.playlist?.length) {
+    // scaletta: il brano corrente; velocità e filtro del momento (notte), guadagni moltiplicati
+    const e = d.playlist[plIdx % d.playlist.length];
+    d = { ...e, rate: own.rate ?? e.rate, lowpass: own.lowpass ?? e.lowpass, gain: (own.gain ?? 1) * (e.gain ?? 1) };
+    list = true;
+  }
   const buf = d?.file ? buffers.get(d.file) : undefined;
   if (!buf) return m === 'tema' ? null : resolve('tema');
-  return { ...d, ...Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined)), buf };
+  return { ...d, buf, list };
 }
 function pickTrack(first = false) {
   if (!ctx || !moodFilter) return;
@@ -255,7 +264,8 @@ function pickTrack(first = false) {
   if (want) {
     const src = ctx.createBufferSource(), g = ctx.createGain();
     src.buffer = want.buf;
-    src.loop = true;
+    // in scaletta: un brano senza punti di loop suona una volta; con i loop gira `loops` volte, poi si passa al prossimo
+    src.loop = !want.list || want.loopEnd !== undefined;
     src.loopStart = want.loopStart ?? 0;
     src.loopEnd = want.loopEnd ?? want.buf.duration;
     src.playbackRate.value = rate;
@@ -263,7 +273,9 @@ function pickTrack(first = false) {
     g.gain.setTargetAtTime(want.gain ?? 1, t, first ? 0.2 : 0.5);
     src.connect(g).connect(moodFilter);
     src.start(t);
-    deck = { src, g, buf: want.buf };
+    const lp = (want.loopEnd ?? 0) - (want.loopStart ?? 0);
+    const end = !want.list ? Infinity : want.loopEnd !== undefined ? want.loopEnd + Math.max(0, (want.loops ?? 1) - 1) * lp : want.buf.duration;
+    deck = { src, g, buf: want.buf, pos: 0, end };
     playing = mood;
   }
   applyMusicGains(0.6);
@@ -282,6 +294,11 @@ export function setMood(m: Mood) {
   pickTrack();
 }
 export const hasTracks = () => !!playing;
+/** Prove (window.tm.music): brano corrente della scaletta, salto alla fine del brano. */
+export const musicDebug = {
+  info: () => ({ plIdx, mood, file: deck ? [...buffers].find(([, b]) => b === deck!.buf)?.[0] : null, pos: deck?.pos, end: deck?.end }),
+  skip: () => deck && (deck.pos = deck.end),
+};
 
 /** Quanto è rinato il mondo visibile, 0..1: muove vento, ronzio, filtro della musica, animali. */
 export function setLife(c: number) {
@@ -596,6 +613,14 @@ function drums(s: number, t: number, ch: Chord, brk: boolean) {
 /** Intensità della musica 0..1 (combo, frenesia). Sale subito, scende piano. */
 export function setDrive(x: number, dt: number) {
   drive += (x - drive) * Math.min(1, dt * (x > drive ? 6 : 0.35));
+  // scaletta: 2,5 s prima della fine del brano, dissolvenza nel prossimo
+  if (deck && deck.end < Infinity) {
+    deck.pos += dt * deck.src.playbackRate.value;
+    if (deck.pos > deck.end - 2.5 * deck.src.playbackRate.value) {
+      plIdx++;
+      pickTrack();
+    }
+  }
   if (ctx) toneFilter.frequency.setTargetAtTime(toneHz(), ctx.currentTime, 0.3);
 }
 /** Taglio del filtro sugli strumenti: scuro nella discarica, aperto dove il mondo è rinato o in frenesia. */
