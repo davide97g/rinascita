@@ -17,10 +17,11 @@ import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
-import { BENCH_PAD, buildWorkshop, updateWorkshops } from './workshop';
+import { BENCH_PAD, PROP_COLLIDERS, buildWorkshop, updateWorkshops, workshopProps } from './workshop';
 import { updateLook } from './trashLook';
 import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
 import { createNature } from './nature';
+import { loadQuaternius } from './models/quaternius';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
 import { makeCingo } from './models/cingo';
@@ -172,6 +173,11 @@ const view = createTrashView(field, low);
 scene.add(view.root);
 const nature = createNature(field, low);
 scene.add(nature.root);
+// alberi, cespugli e sottobosco Quaternius: arrivano dopo l'avvio e prendono il posto di quelli fatti in codice
+loadQuaternius().then((q) => {
+  nature.upgrade(q);
+  if (q) for (const b of benches) b.w.group.add(...workshopProps(q)); // barili, casse e incudine attorno ai banchi
+});
 const fx = createFx(scene);
 const sparks = createSparks(scene); // scintille e schegge quando un ingombrante si spacca (src/breakup.ts)
 const home = buildHome();
@@ -211,6 +217,10 @@ function addBench(x: number, z: number, yaw: number, parent: THREE.Object3D | nu
   for (const dx of [-1.1, 0, 1.1]) {
     const [cx, cz] = rotXZ(x, z, yaw, dx, -2.3);
     HOME_COL.push({ x: cx, z: cz, r: 0.75 });
+  }
+  for (const [lx, lz, r] of PROP_COLLIDERS) {
+    const [cx, cz] = rotXZ(x, z, yaw, lx, lz);
+    HOME_COL.push({ x: cx, z: cz, r });
   }
   benches.push({ x, z, yaw, w, i: benches.length });
 }

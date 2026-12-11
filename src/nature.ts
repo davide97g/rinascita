@@ -6,6 +6,7 @@ import { STATIONS } from './data';
 import { groundY } from './terrain';
 import { PI, bake, cone, cyl, part, sphere } from './models/kit';
 import { treeVariants } from './models/trees';
+import { scaledParts, type QLib, type QPart } from './models/quaternius';
 import { themeTrees } from './scenery';
 import { activeTheme, blockedCell } from './worlds';
 
@@ -38,12 +39,53 @@ function bush() {
   for (let i = 0; i < 5; i++) parts.push(part(sphere(0.045, 5, 4), 0xe2433a, { p: [Math.cos(i * 2.1) * 0.42, 0.45 + (i % 2) * 0.2, Math.sin(i * 2.1) * 0.42] }));
   return bake(parts);
 }
-type Kind = { geo: THREE.BufferGeometry; cap: number; sway: number; tree?: boolean };
-const TREE0 = 5; // indice del primo albero in KINDS
+type Part = { geo: THREE.BufferGeometry; mat: THREE.Material; leaf?: boolean };
+/** Chioma: le normali delle foglie puntano fuori dal centro della chioma (luce morbida da pittura, niente carte nere
+ * girate al contrario); k = quanto, il resto resta la normale del modello. */
+function roundNormals(g: THREE.BufferGeometry, k: number) {
+  g.computeBoundingBox();
+  const c = g.boundingBox!.getCenter(new THREE.Vector3());
+  const size = g.boundingBox!.getSize(new THREE.Vector3());
+  const pos = g.attributes.position, nor = g.attributes.normal;
+  if (!nor) return;
+  const v = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.set((pos.getX(i) - c.x) / size.x, (pos.getY(i) - c.y) / size.y + 0.25, (pos.getZ(i) - c.z) / size.z).normalize();
+    n.set(nor.getX(i), nor.getY(i), nor.getZ(i)).lerp(v, k).normalize();
+    nor.setXYZ(i, n.x, n.y, n.z);
+  }
+  nor.needsUpdate = true;
+}
+/** Un tipo di pianta: una o più parti (corteccia, foglie) che condividono gli slot; lod = tipo da usare lontano. */
+type Kind = { parts: Part[]; cap: number; tree?: boolean; shadow?: boolean; lod?: number };
+// specie che diventano modelli Quaternius quando ci sono (le altre restano fatte in codice)
+const Q_TREES: [string[], string, number, number][] = [
+  [['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_4', 'CommonTree_5'], 'oak', 7.2, 1.5],
+  [['Pine_1', 'Pine_2', 'Pine_3', 'Pine_4', 'Pine_5'], 'fir', 8.6, 0.7],
+  [['TwistedTree_1', 'TwistedTree_2', 'TwistedTree_3'], 'willow', 6.4, 0.3],
+];
+const Q_BUSH: [string, number][] = [['Bush_Common', 1.0], ['Bush_Common_Flowers', 0.95]];
+// sottobosco vicino: [modello, altezza, peso, solo dove c'è verde (tema), ondeggia]
+const Q_UNDER: [string, number, number, boolean, boolean][] = [
+  ['Fern_1', 0.6, 3, true, true], ['Plant_1', 0.42, 2.5, true, true], ['Plant_1_Big', 0.7, 1, true, true],
+  ['Clover_1', 0.18, 2.5, true, true], ['Clover_2', 0.18, 2.5, true, true],
+  ['Flower_3_Group', 0.38, 1.5, true, true], ['Flower_4_Group', 0.38, 1.5, true, true],
+  ['Mushroom_Common', 0.26, 0.6, true, false], ['Mushroom_Laetiporus', 0.3, 0.4, true, false],
+  ['Rock_Medium_1', 0.6, 0.8, false, false], ['Rock_Medium_2', 0.5, 0.8, false, false], ['Rock_Medium_3', 0.7, 0.8, false, false],
+];
+// foglie bianche (maschera) da tingere: alberi contorti e cespugli
+const LEAF_TINT: Record<string, number> = { tree: 0x86a843, small: 0x5c9a3a };
 
 export function createNature(field: Field, low: boolean) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
   const wind = { uTime: { value: 0 } };
+  const SMALL_WIND = `#include <begin_vertex>
+#ifdef USE_INSTANCING
+{ vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+  float k = max(0.0, position.y) * 0.05;
+  transformed.x += sin(uTime * 1.7 + ip.x * 0.3 + ip.z * 0.2) * k;
+  transformed.z += cos(uTime * 1.3 + ip.z * 0.3) * k * 0.6; }
+#endif`;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = wind.uTime;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace(
@@ -61,7 +103,7 @@ export function createNature(field: Field, low: boolean) {
   // e le foglie (vertici verdi) frullano un po' per conto loro
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   treeMat.customProgramCacheKey = () => 'nature-tree';
-  treeMat.onBeforeCompile = (sh) => {
+  const treeHook = (sh: THREE.WebGLProgramParametersWithUniforms) => {
     sh.uniforms.uTime = wind.uTime;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace(
       '#include <begin_vertex>',
@@ -73,24 +115,140 @@ export function createNature(field: Field, low: boolean) {
   float ph = uTime * 1.2 + ip.x * 0.3 + ip.z * 0.2;
   transformed.x += (sin(ph) + 0.3 * sin(ph * 2.7 + 1.0)) * k;
   transformed.z += cos(uTime * 0.9 + ip.z * 0.3) * k * 0.6;
-#ifdef USE_COLOR
+#if defined(TM_LEAF)
+  float leaf = min(1.0, y * 0.5);
+#elif defined(USE_COLOR) && !defined(TM_BARK)
   float leaf = clamp((color.g - color.r) * 6.0, 0.0, 1.0) * min(1.0, y * 0.5);
+#else
+  float leaf = 0.0;
+#endif
+  {
   vec3 q = position * 2.5 + ip;
   transformed += leaf * 0.035 * vec3(sin(uTime * 5.0 + q.y + q.x), 0.5 * sin(uTime * 4.3 + q.z), cos(uTime * 4.7 + q.z + q.x));
-#endif
+  }
 }
 #endif`,
     );
   };
-  const TREES = themeTrees(treeVariants()); // specie del tema del mondo (worlds.ts)
-  const KINDS: Kind[] = [
-    { geo: tuft(), cap: low ? 9000 : 18000, sway: 1 },
-    { geo: flower(0xffffff), cap: 4000, sway: 1 },
-    { geo: flower(0xff7aa8), cap: 4000, sway: 1 },
-    { geo: flower(0x9a7aff), cap: 4000, sway: 1 },
-    { geo: bush(), cap: 2500, sway: 0.3 },
-    ...TREES.map((t) => ({ geo: t.geo, cap: 1500, sway: 0.2, tree: true })),
-  ];
+  treeMat.onBeforeCompile = treeHook;
+  const smallHook = (sh: THREE.WebGLProgramParametersWithUniforms) => {
+    sh.uniforms.uTime = wind.uTime;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace('#include <begin_vertex>', SMALL_WIND);
+  };
+  // materiali Quaternius con il vento: uno per materiale d'origine e modo, condivisi fra i modelli
+  const qMats = new Map<string, THREE.Material>();
+  function windMat(src: THREE.MeshStandardMaterial, mode: 'tree' | 'small' | 'still', leaf: boolean) {
+    const key = src.uuid + mode + leaf;
+    let m = qMats.get(key);
+    if (!m) {
+      const c = src.clone();
+      if (leaf && /TwistedTree/.test(src.name)) c.color.setHex(LEAF_TINT[mode] ?? LEAF_TINT.small);
+      else if (leaf && mode === 'tree') c.color.multiplyScalar(1.3); // chiome un po' più chiare, come quelle fatte in codice
+      if (mode === 'tree') {
+        c.defines = { ...c.defines, [leaf ? 'TM_LEAF' : 'TM_BARK']: '' };
+        c.onBeforeCompile = treeHook;
+        c.customProgramCacheKey = () => 'nature-qtree-' + leaf;
+      } else if (mode === 'small') {
+        c.onBeforeCompile = smallHook;
+        c.customProgramCacheKey = () => 'nature-qsmall';
+      }
+      qMats.set(key, (m = c));
+    }
+    return m;
+  }
+  const qParts = (parts: QPart[], s: number, mode: 'tree' | 'small' | 'still'): Part[] =>
+    scaledParts(parts, s).map((p) => {
+      if (p.foliage && mode !== 'still') roundNormals(p.geo, mode === 'tree' ? 0.85 : 0.7);
+      return { geo: p.geo, mat: windMat(p.mat, mode, p.foliage), leaf: p.foliage };
+    });
+
+  const GEO = { tuft: tuft(), f1: flower(0xffffff), f2: flower(0xff7aa8), f3: flower(0x9a7aff), bush: bush() };
+  const procTrees = themeTrees(treeVariants()); // specie del tema del mondo (worlds.ts)
+  let KINDS: Kind[] = [];
+  let TREES: { species: string; weight: number; k: number }[] = [];
+  let BUSHQ: number[] = [];
+  let UNDER: { k: number; w: number; green: boolean }[] = [];
+  let ALL: number[] = [];
+  let SPECIES = new Map<string, number[]>();
+  let meshes: THREE.InstancedMesh[][] = [];
+  let free: number[][] = [];
+  let high = new Int32Array(0);
+  const root = new THREE.Group();
+  const WHITE = new THREE.Color(1, 1, 1);
+  const dirtyK = new Set<number>();
+
+  /** Costruisce i tipi di pianta: fatti in codice, più i modelli Quaternius se ci sono (q). */
+  function setup(q: QLib | null) {
+    for (const ms of meshes)
+      for (const im of ms) {
+        root.remove(im);
+        im.dispose();
+      }
+    const T = activeTheme();
+    const kinds: Kind[] = [
+      { parts: [{ geo: GEO.tuft, mat }], cap: low ? 9000 : 18000 },
+      { parts: [{ geo: GEO.f1, mat }], cap: 4000 },
+      { parts: [{ geo: GEO.f2, mat }], cap: 4000 },
+      { parts: [{ geo: GEO.f3, mat }], cap: 4000 },
+      { parts: [{ geo: GEO.bush, mat }], cap: 2500, shadow: true },
+    ];
+    TREES = [];
+    BUSHQ = [];
+    UNDER = [];
+    const qSpecies = new Set<string>();
+    if (q)
+      for (const [names, species, h, w] of Q_TREES) {
+        const weight = w * (T.trees[species] ?? 1);
+        if (weight <= 0) continue;
+        for (const name of names) {
+          const md = q.get(name);
+          if (!md) continue;
+          qSpecies.add(species);
+          const s = h / md.height;
+          const k = kinds.push({ parts: qParts(md.parts, s, 'tree'), cap: 500, tree: true, shadow: true }) - 1;
+          if (md.lod) kinds[k].lod = kinds.push({ parts: qParts(md.lod, s, 'tree'), cap: 1200, tree: true, shadow: true }) - 1;
+          TREES.push({ species, weight, k });
+        }
+      }
+    for (const t of procTrees) {
+      if (qSpecies.has(t.species)) continue;
+      const k = kinds.push({ parts: [{ geo: t.geo, mat: treeMat }], cap: 1500, tree: true, shadow: true }) - 1;
+      TREES.push({ species: t.species, weight: t.weight, k });
+    }
+    if (q) {
+      for (const [name, h] of Q_BUSH) {
+        const md = q.get(name);
+        if (md) BUSHQ.push(kinds.push({ parts: qParts(md.parts, h / md.height, 'small'), cap: 600, shadow: true }) - 1);
+      }
+      for (const [name, h, w, green, sway] of Q_UNDER) {
+        const md = q.get(name);
+        if (!md) continue;
+        const k = kinds.push({ parts: qParts(md.parts, h / md.height, sway ? 'small' : 'still'), cap: 400, shadow: !sway }) - 1;
+        UNDER.push({ k, w, green });
+      }
+    }
+    KINDS = kinds;
+    ALL = TREES.map((_, i) => i);
+    SPECIES = new Map();
+    TREES.forEach((t, i) => SPECIES.set(t.species, [...(SPECIES.get(t.species) ?? []), i]));
+    meshes = KINDS.map((k) =>
+      k.parts.map((p) => {
+        const im = new THREE.InstancedMesh(p.geo, p.mat, k.cap);
+        im.count = 0;
+        im.visible = false;
+        im.frustumCulled = false;
+        im.castShadow = !!k.shadow;
+        if (k.tree) im.setColorAt(0, WHITE); // crea instanceColor (tinta per istanza, bianco = neutro)
+        im.receiveShadow = !p.leaf; // le chiome con le foglie ritagliate si farebbero ombra da sole: tutte nere
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        root.add(im);
+        return im;
+      }),
+    );
+    free = KINDS.map(() => []);
+    high = new Int32Array(KINDS.length);
+  }
+  setup(null);
   // scelta dell'albero: a chiazze di qualche cella domina una specie (boschetti), il resto è misto
   const pickW = (u: number, list: number[]) => {
     let tot = 0;
@@ -99,34 +257,23 @@ export function createNature(field: Field, low: boolean) {
     for (const v of list) if ((u -= TREES[v].weight) <= 0) return v;
     return list[list.length - 1];
   };
-  const ALL = TREES.map((_, i) => i);
-  const SPECIES = new Map<string, number[]>();
-  TREES.forEach((t, i) => SPECIES.set(t.species, [...(SPECIES.get(t.species) ?? []), i]));
   function pickTree(c: number) {
     const i = c % N, j = Math.floor(c / N);
     const reg = Math.floor(j / 6) * 1000 + Math.floor(i / 6);
     const dom = TREES[pickW(hash(reg, 540), ALL)].species;
     const v = hash(c, 541) < 0.6 ? pickW(hash(c, 502), SPECIES.get(dom)!) : pickW(hash(c, 502), ALL);
-    return TREE0 + v;
+    return TREES[v].k;
   }
-  const root = new THREE.Group();
-  const meshes = KINDS.map((k, i) => {
-    const im = new THREE.InstancedMesh(k.geo, mat, k.cap);
-    im.count = 0;
-    im.frustumCulled = false;
-    im.castShadow = i >= 4;
-    if (k.tree) {
-      im.material = treeMat;
-      im.setColorAt(0, new THREE.Color(1, 1, 1)); // crea instanceColor (tinta per istanza, bianco = neutro)
-    }
-    im.receiveShadow = true;
-    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    root.add(im);
-    return im;
-  });
-  const free: number[][] = KINDS.map(() => []);
-  const high = new Int32Array(KINDS.length);
-  const dirtyK = new Set<number>();
+  function pickUnder(u: number, green: number) {
+    let tot = 0;
+    for (const e of UNDER) tot += e.w * (e.green ? green : 1);
+    u *= tot;
+    for (const e of UNDER) if ((u -= e.w * (e.green ? green : 1)) <= 0) return e.k;
+    return UNDER[UNDER.length - 1].k;
+  }
+  const setM = (k: number, slot: number, m: THREE.Matrix4) => {
+    for (const im of meshes[k]) im.setMatrixAt(slot, m);
+  };
   const born = new Float32Array(N * N).fill(-1e9); // quando la cella è rinata (secondi di gioco)
   const wasClean = new Uint8Array(N * N);
   for (let c = 0; c < N * N; c++) wasClean[c] = field.cellZone[c] >= 0 && field.cellClean(c) >= 0.85 ? 1 : 0;
@@ -153,7 +300,7 @@ export function createNature(field: Field, low: boolean) {
     const sc = o.s * Math.max(0.0001, g);
     _s.set(sc, sc * o.sy, sc);
     _v.set(o.x, o.y, o.z);
-    meshes[o.k].setMatrixAt(o.slot, _m.compose(_v, _q, _s));
+    setM(o.k, o.slot, _m.compose(_v, _q, _s));
     dirtyK.add(o.k);
     return g >= 1;
   }
@@ -165,8 +312,11 @@ export function createNature(field: Field, low: boolean) {
     if (KINDS[k].tree) {
       // ogni albero un po' diverso: più chiaro/scuro, più giallo o più blu
       const b = 0.86 + hash(cell, 512) * 0.26, w = (hash(cell, 513) - 0.5) * 0.16;
-      meshes[k].setColorAt(slot, _tint.setRGB(b * (1 + w), b * (1 + w * 0.4), b * (1 - w)));
-      meshes[k].instanceColor!.needsUpdate = true;
+      _tint.setRGB(b * (1 + w), b * (1 + w * 0.4), b * (1 - w));
+      for (const im of meshes[k]) {
+        im.setColorAt(slot, _tint);
+        im.instanceColor!.needsUpdate = true;
+      }
     }
     insts.push(o);
     if (!setInst(o)) growing.add(o);
@@ -176,6 +326,11 @@ export function createNature(field: Field, low: boolean) {
   for (const st of STATIONS)
     for (let dz = -16; dz <= 16; dz += CELL)
       for (let dx = -16; dx <= 16; dx += CELL) if (Math.hypot(dx, dz) <= 16) padCells.add(Math.floor((st.z + dz + HALF) / CELL) * N + Math.floor((st.x + dx + HALF) / CELL));
+  /** Lontano gli alberi Quaternius usano la versione semplificata. */
+  function treeKind(c: number, far: boolean) {
+    const k = pickTree(c);
+    return far && KINDS[k].lod !== undefined ? KINDS[k].lod! : k;
+  }
   function build(key: number, far: boolean) {
     const ci = key % PER, cj = Math.floor(key / PER);
     const insts: Inst[] = [];
@@ -187,14 +342,24 @@ export function createNature(field: Field, low: boolean) {
         const dHome = Math.hypot(x0 + 2, z0 + 2);
         // alberi e cespugli (anche lontano)
         const ht = hash(c, 501);
-        if (padCells.has(c)) { /* piazzola dell'isola (officina, balle): solo erba */ }
-        else if (dHome > 12 && ht < 0.035) add(insts, pickTree(c), x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.75 + hash(c, 506) * 0.5, c, 0.88 + hash(c, 511) * 0.27);
-        else if (ht < 0.09) add(insts, 4, x0 + hash(c, 507) * 4, z0 + hash(c, 508) * 4, hash(c, 509) * 6.28, 0.7 + hash(c, 510) * 0.6, c);
+        const pad = padCells.has(c);
+        if (pad) { /* piazzola dell'isola (officina, balle): solo erba */ }
+        else if (dHome > 12 && ht < 0.035) add(insts, treeKind(c, far), x0 + hash(c, 503) * 4, z0 + hash(c, 504) * 4, hash(c, 505) * 6.28, 0.75 + hash(c, 506) * 0.5, c, 0.88 + hash(c, 511) * 0.27);
+        else if (ht < 0.09) add(insts, !far && BUSHQ.length ? BUSHQ[(hash(c, 512) * BUSHQ.length) | 0] : 4, x0 + hash(c, 507) * 4, z0 + hash(c, 508) * 4, hash(c, 509) * 6.28, 0.7 + hash(c, 510) * 0.6, c);
         if (far) continue;
         const nt = Math.round((low ? 3 : 6) * activeTheme().tufts); // meno ciuffi nella neve e nel deserto
         for (let t = 0; t < nt; t++) add(insts, 0, x0 + hash(c * 13 + t, 520) * 4, z0 + hash(c * 13 + t, 521) * 4, hash(c * 13 + t, 522) * 6.28, 0.8 + hash(c * 13 + t, 523) * 0.8, c);
         const nf = Math.floor(hash(c, 530) * 3);
         for (let t = 0; t < nf; t++) add(insts, 1 + ((hash(c * 7 + t, 531) * 3) | 0), x0 + hash(c * 7 + t, 532) * 4, z0 + hash(c * 7 + t, 533) * 4, hash(c * 7 + t, 534) * 6.28, 0.8 + hash(c * 7 + t, 535) * 0.5, c);
+        // sottobosco Quaternius: felci, piante, trifoglio, fiori, funghi, sassi (meno nel deserto e nella neve)
+        if (UNDER.length && !pad && hash(c, 560) < 0.32) {
+          const green = Math.min(1, activeTheme().tufts);
+          const nu = hash(c, 561) < 0.3 ? 2 : 1;
+          for (let t = 0; t < nu; t++) {
+            const h = c * 5 + t;
+            add(insts, pickUnder(hash(h, 562), green), x0 + hash(h, 563) * 4, z0 + hash(h, 564) * 4, hash(h, 565) * 6.28, 0.75 + hash(h, 566) * 0.6, c);
+          }
+        }
       }
     chunks.set(key, { insts, far });
   }
@@ -202,7 +367,7 @@ export function createNature(field: Field, low: boolean) {
     const ch = chunks.get(key);
     if (!ch) return;
     for (const o of ch.insts) {
-      meshes[o.k].setMatrixAt(o.slot, _m.makeScale(0, 0, 0));
+      setM(o.k, o.slot, _m.makeScale(0, 0, 0));
       free[o.k].push(o.slot);
       growing.delete(o);
       dirtyK.add(o.k);
@@ -251,8 +416,11 @@ export function createNature(field: Field, low: boolean) {
     rebuild.clear();
     for (const o of growing) if (setInst(o)) growing.delete(o);
     for (const k of dirtyK) {
-      meshes[k].count = high[k];
-      meshes[k].instanceMatrix.needsUpdate = true;
+      for (const im of meshes[k]) {
+        im.count = high[k];
+        im.visible = high[k] > 0;
+        im.instanceMatrix.needsUpdate = true;
+      }
     }
     dirtyK.clear();
   }
@@ -260,5 +428,13 @@ export function createNature(field: Field, low: boolean) {
     for (const key of [...chunks.keys()]) drop(key);
     lx = 1e9;
   }
-  return { root, update, cellsChanged, reload };
+  /** Arrivati i modelli Quaternius: stesse piante negli stessi posti, già cresciute, con i modelli nuovi. */
+  function upgrade(q: QLib | null) {
+    if (!q) return;
+    for (const key of [...chunks.keys()]) drop(key);
+    growing.clear();
+    setup(q);
+    lx = 1e9;
+  }
+  return { root, update, cellsChanged, reload, upgrade };
 }

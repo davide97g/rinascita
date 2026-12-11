@@ -12,6 +12,15 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
+- Piante e oggetti di scena Quaternius (CC0, `src/models/quaternius.ts`): `art/models/nature.glb` e `props.glb`, fatti da
+  `bun run prep` (`tools/prep.ts`) dai pack in `~/Downloads/quaternius` (Stylized Nature MegaKit, Fantasy Props MegaKit,
+  versioni Standard gratuite). Si caricano dopo l'avvio: querce, abeti e salici diventano CommonTree, Pine e TwistedTree
+  (versione semplificata da lontano), i cespugli vicini Bush_Common, e c'è un sottobosco nuovo (felci, piante, trifoglio,
+  fiori, funghi, sassi) solo vicino. Betulle, cipressi, pioppi, palme e cactus restano fatti in codice. Chiome con le
+  normali arrotondate e senza ombra su sé stesse; foglie rosse dei contorti tinte di verde. Barili, casse, secchio e
+  incudine ai lati di ogni banco (`workshopProps`, con le collisioni). Prove: `?noq` = solo modelli fatti in codice.
+- Piazzole: il terreno è piatto fino a 13,5 m dal centro di ogni isola (isola, officina e balle non galleggiano sul
+  pendio) e senza alberi fino a 16 m.
 - Materiali (`src/trashLook.ts`): stesso materiale unico dei rifiuti, varianti per classe nello shader: ruggine sul
   metallo (meno sugli elettrodomestici), scintille al sole sul metallo pulito, vetro lucido, riflesso d'olio sui sacchi
   scuri; tutti un po' diversi fra loro e sporchi alla base. Prove: `?nolook` mostra i materiali di prima.

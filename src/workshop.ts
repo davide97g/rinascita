@@ -3,7 +3,9 @@
 // Bidino ci sale sopra e l'officina si apre. Si compra solo lì. Lo schermo (uno solo, condiviso da tutti i banchi)
 // mostra i crediti e lampeggia quando c'è qualcosa da comprare; allora si accendono anche i fari sopra i banchi.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PI, box, cyl, glow, group, mat, mesh, metal, rbox, sphere } from './models/kit';
+import type { QLib } from './models/quaternius';
 
 export const BENCH_PAD = 1.7; // raggio della pedana
 
@@ -62,6 +64,58 @@ export function updateWorkshops(t: number, credits: string, line: string, alert:
   beaconMat.color.setRGB(alert ? 3 * (0.4 + pulse * 0.6) : 0.25, alert ? 1.8 * (0.4 + pulse * 0.6) : 0.18, alert ? 0.5 : 0.08);
   haloMat.opacity = alert ? 0.4 + pulse * 0.5 : 0;
   for (const h of halos) h.scale.setScalar(3 + pulse * 2);
+}
+
+// ---------- oggetti di scena Quaternius attorno al banco (arrivano dopo l'avvio) ----------
+/** [modello, altezza, x, y, z, rotazione] in coordinate dell'officina (pedana nell'origine, banco a z -2,3). */
+const PROP_LAYOUT: [string, number, number, number, number, number][] = [
+  ['Barrel', 0.95, -2.55, 0, -2.75, 0.3],
+  ['Barrel', 0.95, -2.5, 0, -1.8, 1.2],
+  ['Bucket_Metal', 0.38, -2.15, 0, -0.95, 0.4],
+  ['Crate_Wooden', 0.72, 2.6, 0, -2.8, 0.15],
+  ['Crate_Wooden', 0.5, 2.55, 0.72, -2.75, 0.7],
+  ['Anvil', 0.5, 2.4, 0, -1.3, 1.0],
+];
+/** Ingombri per le collisioni di Bidino: [x, z, raggio], stesse coordinate. */
+export const PROP_COLLIDERS: [number, number, number][] = [[-2.5, -2.25, 0.95], [-2.15, -0.95, 0.3], [2.6, -2.8, 0.6], [2.4, -1.3, 0.45]];
+let propGeo: { geo: THREE.BufferGeometry; mat: THREE.Material }[] | null = null;
+/** Le mesh degli oggetti di scena per un'officina: una per materiale, geometrie condivise da tutte le officine. */
+export function workshopProps(q: QLib): THREE.Mesh[] {
+  if (!propGeo) {
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const UP = new THREE.Vector3(0, 1, 0);
+    for (const [name, h, x, y, z, yaw] of PROP_LAYOUT) {
+      const md = q.get(name);
+      if (!md) continue;
+      const s = h / md.height;
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(UP, yaw), new THREE.Vector3(s, s, s));
+      for (const p of md.parts) {
+        const g = p.geo.clone().applyMatrix4(m);
+        for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+        if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+        if (!byMat.has(p.mat)) byMat.set(p.mat, []);
+        byMat.get(p.mat)!.push(g);
+      }
+    }
+    // i colori di vertice (maschere del pack) non servono e sono stati tolti: il materiale non deve più leggerli
+    const flat = new Map<string, THREE.Material>();
+    const noVC = (m: THREE.Material) => {
+      let c = flat.get(m.name);
+      if (!c) flat.set(m.name, (c = Object.assign(m.clone(), { vertexColors: false })));
+      return c;
+    };
+    const merged = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    for (const [m, gs] of byMat) {
+      const c = noVC(m);
+      merged.set(c, [...(merged.get(c) ?? []), ...gs]);
+    }
+    propGeo = [...merged].map(([mat, gs]) => ({ geo: mergeGeometries(gs)!, mat })).filter((d) => d.geo);
+  }
+  return propGeo.map((d) => {
+    const m = new THREE.Mesh(d.geo, d.mat);
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  });
 }
 
 export function buildWorkshop() {

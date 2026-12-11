@@ -7,6 +7,7 @@
     "dev": "bun run build && bunx serve dist -l 5297",
     "check": "tsc --noEmit",
     "sim": "bun tools/sim.ts",
+    "prep": "bun tools/prep.ts",
     "zip": "bun run build && cd dist && rm -f ../trash-me.zip && zip -qr ../trash-me.zip ."
   },
   "dependencies": {
@@ -15,6 +16,9 @@
     "three": "0.170.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "4",
+    "@gltf-transform/extensions": "4",
+    "@gltf-transform/functions": "4",
     "@types/three": "0.170.0",
     "typescript": "^7.0.2"
   }
