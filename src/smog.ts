@@ -15,13 +15,13 @@ export function createSmog(field: Field, fog: THREE.Fog, low: boolean) {
     depthWrite: false,
     vertexShader: `
       attribute float density;
-      varying vec2 patch;
+      varying vec2 vPatch;
       varying float opacity;
       varying float phase;
       void main() {
         vec4 center = modelViewMatrix * instanceMatrix * vec4(0., 0., 0., 1.);
         phase = instanceMatrix[3].x * .17 + instanceMatrix[3].z * .19;
-        patch = uv * 2. - 1.;
+        vPatch = uv * 2. - 1.;
         opacity = density * smoothstep(2., 12., -center.z) * (1. - smoothstep(35., 70., -center.z));
         center.xy += position.xy * vec2(23., 5.);
         gl_Position = projectionMatrix * center;
@@ -29,13 +29,13 @@ export function createSmog(field: Field, fog: THREE.Fog, low: boolean) {
     fragmentShader: `
       uniform float time;
       uniform vec3 color;
-      varying vec2 patch;
+      varying vec2 vPatch;
       varying float opacity;
       varying float phase;
       void main() {
-        float waves = sin(patch.x * 8. + patch.y * 3. + phase + time * .36) * .17
-                    + sin(patch.x * 15. - patch.y * 8. - time * .59) * .09 + .65;
-        float mist = pow(max(0., 1. - dot(patch, patch)), 2.) * waves;
+        float waves = sin(vPatch.x * 8. + vPatch.y * 3. + phase + time * .36) * .17
+                    + sin(vPatch.x * 15. - vPatch.y * 8. - time * .59) * .09 + .65;
+        float mist = pow(max(0., 1. - dot(vPatch, vPatch)), 2.) * waves;
         gl_FragColor = vec4(color, opacity * mist);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

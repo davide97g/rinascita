@@ -15,7 +15,7 @@ import { playerId } from './sync';
 import { nick as savedNick, setNick } from './dailyBoard';
 
 const PROTO = 2;
-const MAX_PLAYERS = 5;
+const MAX_PLAYERS = 20;
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -199,7 +199,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
   let players: PlayerRow[] = [];
   let joinedOnce = false, left = false, fatal = '';
   let retry = 0, online = false;
-  let robotsKg = 0;
+  let robotsKg = 0, noteAt = 0;
   let team = { rank: 0, kg: 0 };
   const remotes = new Map<string, Remote>();
   let readyRes: (() => void) | null = null, readyRej: ((e: Error) => void) | null = null;
@@ -426,8 +426,14 @@ export function createCoop(ctx: CoopCtx, param: string) {
       case 'unload': {
         const p = players.find((x) => x.pid === m.i);
         if (!p) break;
-        ctx.sideNote(p.nick, `ha scaricato ${fmtKg(m.kg)}`, `+${fmtKg(m.c)} nel salvadanaio comune`, '♻');
         const r = remotes.get(m.i);
+        // in tanti (oltre 5 collegati) i cartellini coprirebbero lo schermo: solo chi è qui vicino, uno ogni 5 s
+        const crowd = players.filter((x) => x.online).length > 5;
+        const now = performance.now();
+        if (!crowd || (r?.seen && Math.hypot(r.x - ctx.P.x, r.z - ctx.P.z) < 40 && now - noteAt > 5000)) {
+          noteAt = now;
+          ctx.sideNote(p.nick, `ha scaricato ${fmtKg(m.kg)}`, `+${fmtKg(m.c)} nel salvadanaio comune`, '♻');
+        }
         if (r?.seen && Math.hypot(r.x - ctx.P.x, r.z - ctx.P.z) < 90) ctx.confetti(new THREE.Vector3(r.x, r.y + 1.2, r.z), 50);
         break;
       }
@@ -828,7 +834,7 @@ const CSS = `
 .coop-board li { padding: 5px 0; }
 .coop-board li span { overflow-wrap: anywhere; }
 .coop-board li b { margin-left: 10px; white-space: nowrap; }
-.coop-hud .ch-board { margin-bottom: 4px; }
+.coop-hud .ch-board { margin-bottom: 4px; color: var(--ink); }
 .coop-modal { z-index: 16; }
 .coop-modal .card { max-width: 420px; gap: 9px; }
 .coop-modal p { font-size: 14px; }
@@ -849,7 +855,7 @@ const CSS = `
 .coop-hud[data-conn="lost"] .dot, .coop-hud[data-conn="connecting"] .dot { background: var(--yellow); animation: chp .6s ease-in-out infinite alternate; }
 .coop-hud[data-conn="off"] .dot { background: var(--red); }
 @keyframes chp { to { opacity: .3; } }
-.coop-hud .ch-list { display: none; gap: 3px; background: #2b3140e6; color: #fff; border: 3px solid var(--line); border-radius: 12px; padding: 6px 10px; min-width: 190px; }
+.coop-hud .ch-list { display: none; gap: 3px; background: #2b3140e6; color: #fff; border: 3px solid var(--line); border-radius: 12px; padding: 6px 10px; min-width: 190px; max-height: min(30vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
 .coop-hud.open .ch-list { display: grid; }
 .coop-hud .ch-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 7px; align-items: center; font-size: 13px; font-weight: 800; }
 .coop-hud .ch-row i { width: 8px; height: 8px; border-radius: 50%; background: #48c25a; }

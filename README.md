@@ -71,7 +71,7 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
 - Gioca insieme (`src/coop.ts`, server `../../videogiochi/coop/trash-me.ts`): multiplayer cooperativo online, separato
   dal gioco da soli. Bottone "Gioca insieme" sul titolo → "Crea partita" o codice di 4 lettere + "Entra" (nick del
   portale `vg-player`); link da condividere `?coop=ABCD` (bottone Invita: Web Share sul telefono, altrimenti copia).
-  Max 5 membri per squadra. Ogni partita è nuova da zero nel mondo 1 (Bocchetta, minuzie, senza tutorial): il salvataggio da
+  Max 20 membri per squadra. Ogni partita è nuova da zero nel mondo 1 (Bocchetta, minuzie, senza tutorial): il salvataggio da
   soli non si legge né si scrive (niente localStorage, niente `/api/save`, niente foto prima/dopo); Esci ricarica
   il gioco da soli.
   - In comune (deciso dal server): il mondo (ogni raccolto sparisce per tutti, a pacchetti ogni ~100 ms; chi entra o
