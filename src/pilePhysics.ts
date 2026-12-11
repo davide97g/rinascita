@@ -8,7 +8,8 @@ import { pileCollider } from './pileColliders';
 export const TRASH_SCALE = [2.8, 2.1, 1.7, 1.35, 1.1, 1, 1];
 const STEP = 1 / 60;
 const SETTLE_STEPS = 100;
-const MAX_ACTIVE = 16;
+const MAX_ACTIVE = 6; // cumuli che si assestano insieme (col Magnete se ne svegliano decine)
+const BUDGET_MS = 4; // tempo massimo di fisica per frame: oltre, i cumuli rimasti aspettano il frame dopo
 
 type Piece = {
   id: number;
@@ -46,7 +47,7 @@ export function createPilePhysics(field: Field) {
   const active = new Map<number, Simulation>();
   const it = {} as Item;
   const renderOrigin = new Vec3();
-  let elapsed = 0;
+  let elapsed = 0, turn = 0;
 
   function addBody(world: World, piece: Piece) {
     const body = new Body({
@@ -185,6 +186,8 @@ export function createPilePhysics(field: Field) {
   }
 
   function prepare(x: number, z: number, moved: (id: number) => void) {
+    // i cumuli già mossi (aspirati, Magnete, onda) hanno la precedenza: intanto quelli nuovi aspettano
+    if (active.size || pending.size) return;
     if (!preparing) {
       let nearest: number | undefined, distance = 33 ** 2;
       for (const cell of field.piles.keys()) {
@@ -200,7 +203,7 @@ export function createPilePhysics(field: Field) {
     // Pubblica la posa solo dopo l'assestamento, con pochi millisecondi di lavoro per frame.
     const sim = preparing;
     discardCollected(sim);
-    const deadline = performance.now() + 3;
+    const deadline = performance.now() + 2.5;
     do {
       step(sim);
     } while (sim.steps < SETTLE_STEPS && performance.now() < deadline);
@@ -239,10 +242,20 @@ export function createPilePhysics(field: Field) {
       }
       pending.delete(cell);
     }
-    elapsed = Math.min(elapsed + dt, STEP * 4);
+    // al massimo 2 passi a frame e BUDGET_MS di lavoro: se un frame è lento non si recupera tutto subito (sennò il
+    // frame dopo è ancora più lento); i cumuli si passano il turno, così nessuno resta congelato
+    elapsed = Math.min(elapsed + dt, STEP * 2);
+    const deadline = performance.now() + BUDGET_MS;
     while (elapsed >= STEP) {
       elapsed -= STEP;
-      for (const [cell, sim] of active) {
+      const list = [...active];
+      for (let k = 0; k < list.length; k++) {
+        const [cell, sim] = list[(turn + k) % list.length];
+        if (performance.now() > deadline) {
+          turn = (turn + k) % list.length;
+          elapsed = 0;
+          return;
+        }
         step(sim);
         for (const [piece, body] of sim.bodies) {
           applyPose(piece, body);

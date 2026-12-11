@@ -13,7 +13,7 @@ export const ABILITIES: Ability[] = [
   { id: 'onda', key: 'F', name: "Onda d'urto", desc: 'Strappi in un colpo tutto quello che hai attorno, anche un livello sopra.', cd: 40, dur: 0, tier: 3 },
 ];
 /** Quanto il Magnete allarga raggio, flusso e tiro dell'attrezzo. */
-export const MAGNET = { radius: 2.4, flow: 3, pull: 2.5 };
+export const MAGNET = { radius: 2.4, flow: 2.5, pull: 2.5 };
 /** Raggio dell'Onda d'urto, dato il raggio dell'attrezzo; pezzi massimi in un colpo. */
 export const shockRadius = (toolRadius: number) => Math.max(7, toolRadius * 2.6);
 export const SHOCK_MAX = 70;

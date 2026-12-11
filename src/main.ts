@@ -608,7 +608,7 @@ function launch(it: Item, by: Flyer['by'], to: () => THREE.Vector3, pullKgS: num
     from: m.position.clone(), to, spin: new THREE.Vector3(hash(it.id, 90) - 0.5, hash(it.id, 91) - 0.5, hash(it.id, 92) - 0.5).multiplyScalar(14 / (1 + t.tier)),
     q0: m.quaternion.clone(), s0: m.scale.x, by, id: it.id,
   });
-  dust(m.position, 0.4 + t.size * 0.8, 3);
+  if (t.tier >= 3 || flyers.length < 25) dust(m.position, 0.4 + t.size * 0.8, 3);
 }
 const easeIn = (x: number) => x * x * x;
 function updateFlyers(dt: number) {
@@ -890,7 +890,7 @@ function arrive(f: Flyer, part?: { kg: number; last: boolean }) {
   if (f.by === 'me') G.stash(s, kg);
   else if (f.by !== 'net') earnBots(kg);
   const nz = f.to();
-  dust(nz, 0.25 + (part ? 1 : t.tier) * 0.12, 2);
+  if (t.tier >= 3 || flyers.length < 25) dust(nz, 0.25 + (part ? 1 : t.tier) * 0.12, 2); // a raffica: niente sbuffo per ogni briciola
   if (f.by === 'me') {
     sfx.hit(MAT[t.id], part && !part.last ? Math.max(1, t.tier - 2) : t.tier, combo + 1);
     if (t.tier >= 2) buzz(t.tier >= 4 && whole ? [25, 30, 40] : 4 + Math.min(t.tier, 3) * 3, t.tier >= 4 && whole ? 0 : 0.06);
@@ -931,7 +931,7 @@ function arrive(f: Flyer, part?: { kg: number; last: boolean }) {
 let toolKick = 0, shake = 0, fov = 0;
 
 // ---------- combo e frenesia ----------
-let combo = 0, comboT = 0, frenzy = 0, frenzyCd = 0, comboShown = 0;
+let combo = 0, comboT = 0, frenzy = 0, frenzyCd = 0, comboShown = 0, comboBumpAt = 0;
 function comboShow() {
   const el = $('combo');
   el.hidden = combo < 3;
@@ -939,8 +939,10 @@ function comboShow() {
   $('comboN').textContent = '×' + combo;
   $('comboW').textContent = F.comboWord(combo);
   $('comboB').textContent = `+${Math.round(F.comboBonus(combo) * 100)}% crediti`;
-  if (combo !== comboShown) {
+  // il "bump" del contatore al massimo ~8 volte al secondo: rifarlo a ogni pezzo costa un reflow (col Magnete 100+/s)
+  if (combo !== comboShown && performance.now() - comboBumpAt > 120) {
     comboShown = combo;
+    comboBumpAt = performance.now();
     el.classList.remove('bump');
     void el.offsetWidth;
     el.classList.add('bump');
@@ -974,7 +976,7 @@ function startFrenzy() {
   frenzy = 9;
   document.body.classList.add('frenzy');
   banner('SUPER ASPIRA!', 'portata ×1,5 · flusso ×2 per 9 secondi');
-  fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), 160, 1.2);
+  fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), 80, 1.1);
   sfx.reborn();
   fov += 8;
 }
@@ -988,7 +990,7 @@ function levelUp() {
   coop?.bonus(reward); // multiplayer: nel salvadanaio comune
   buzz([40, 60, 40, 60, 120], 0);
   banner(`LIVELLO ${fn.level}!`, `${F.title(fn.level)} · +${fmtKg(reward)} crediti`);
-  fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 200, 1);
+  fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 100, 1);
   sfx.reborn();
   hop = 1;
   levelHud(true);
@@ -1166,7 +1168,7 @@ function milestones() {
       fn.milestones[z] = p;
       if (p >= 1) {
         banner(`${ZONES[z].name.toUpperCase()} ${p * 10}%`, p >= 10 ? 'zona completamente pulita!' : 'continua così');
-        fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), p >= 10 ? 300 : 90, p >= 10 ? 1.4 : 0.9);
+        fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), p >= 10 ? 160 : 50, p >= 10 ? 1.3 : 0.9);
         sfx.reborn();
       }
     }

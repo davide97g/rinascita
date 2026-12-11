@@ -7,10 +7,12 @@ const round = new Set([
   'prongles', 'nutolla', 'sacco', 'scarpa', 'gomma', 'vernice',
 ]);
 
-// Estremi del modello lungo gli assi, i bordi e le diagonali di un cubo.
+// Estremi del modello lungo gli assi e le diagonali di un cubo (14 direzioni: involucro di ≤14 vertici; con anche i
+// bordi erano 26 e la proiezione SAT di cannon si prendeva più di metà del frame).
 const directions: Vector3[] = [];
 for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
-  if (x || y || z) directions.push(new Vector3(x, y, z));
+  const n = Math.abs(x) + Math.abs(y) + Math.abs(z);
+  if (n === 1 || n === 3) directions.push(new Vector3(x, y, z));
 }
 
 type Hull = { vertices: Vector3[]; faces: number[][] };
