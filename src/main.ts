@@ -2896,7 +2896,7 @@ async function travel() {
   G.saveLocal(next);
   await push(JSON.stringify(next), 0);
   const u = new URL(location.href);
-  for (const k of ['reset', 'world', 'clean', 'at', 'give', 'tool', 'bots', 'away']) u.searchParams.delete(k);
+  for (const k of ['reset', 'world', 'clean', 'at', 'give', 'tool', 'bots', 'away', 'lv']) u.searchParams.delete(k);
   location.replace(u.toString());
 }
 
@@ -3255,6 +3255,12 @@ async function boot() {
     // test: pulisci le prime zone (es. ?clean=2)
     const n = Number(q.get('clean'));
     for (let z = 0; z < n; z++) field.sweep(z, 1e12, 6);
+  }
+  if (q.get('lv')) {
+    // test: livello di Bidino (es. ?lv=8 per la gru)
+    const lv = Math.max(1, Math.min(60, Number(q.get('lv')) | 0));
+    s.fun.level = lv;
+    s.fun.xp = Math.max(s.fun.xp, F.xpFor(lv));
   }
   if (q.get('bots')) {
     // test: ?bots=rumba:3,camion:1
