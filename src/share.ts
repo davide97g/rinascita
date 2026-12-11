@@ -64,7 +64,7 @@ export function rrect(g: CanvasRenderingContext2D, x: number, y: number, w: numb
   g.arcTo(x, y, x + w, y, r);
   g.closePath();
 }
-const HEAD = '"Lilita One", "Arial Black", sans-serif', BODY = '"Nunito", system-ui, sans-serif';
+const HEAD = '"Big Shoulders Display", "Arial Narrow", sans-serif', BODY = '"Barlow", system-ui, sans-serif';
 /** Logo TRASH-ME come nel titolo: giallo, contorno scuro, trattino verde, un po' storto. */
 export function drawLogo(g: CanvasRenderingContext2D, x: number, y: number, size: number) {
   g.save();

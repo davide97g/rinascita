@@ -653,11 +653,11 @@ function makeTruck() {
     c.fillStyle = '#e8e2d2';
     c.fillRect(0, 0, 512, 128);
     c.fillStyle = '#c0392b';
-    c.font = '900 50px Nunito, Arial, sans-serif';
+    c.font = '800 50px Barlow, Arial, sans-serif';
     c.textAlign = 'center';
     c.fillText('SMALTIMENTI', 256, 58);
     c.fillStyle = '#1f2430';
-    c.font = '900 38px Nunito, Arial, sans-serif';
+    c.font = '800 38px Barlow, Arial, sans-serif';
     c.fillText('FURBETTI srl', 256, 104);
     const t = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.SRGBColorSpace;

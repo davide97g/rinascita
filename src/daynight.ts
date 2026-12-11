@@ -52,7 +52,8 @@ const lerp3 = (a: RGB, b: RGB, k: number, out: THREE.Color) => out.setRGB(a[0] +
 function tColor(get: () => THREE.Color | undefined | null) {
   let obj: THREE.Color | null = null;
   const base = new THREE.Color(), last = new THREE.Color();
-  return (mul: THREE.Color, k = 1) => {
+  /** `mix`/`amt`: dopo la tinta si sfuma verso un colore assoluto (la polvere), senza toccare la base. */
+  return (mul: THREE.Color, k = 1, mix?: THREE.Color, amt = 0) => {
     const c = get();
     if (!c) return;
     if (c !== obj || !c.equals(last)) {
@@ -60,6 +61,7 @@ function tColor(get: () => THREE.Color | undefined | null) {
       base.copy(c);
     }
     c.copy(base).multiply(mul).multiplyScalar(k);
+    if (mix && amt > 0) c.lerp(mix, Math.min(1, amt));
     last.copy(c);
   };
 }
@@ -100,7 +102,7 @@ export function createDayNight(o: DayNightOpts) {
   const AZ0 = Math.atan2(0.32, 0.5);
 
   // ---------- cielo: trova la cupola di main.ts (uniform top/hor/sun) ----------
-  type SkyU = { top?: { value: THREE.Color }; hor?: { value: THREE.Color }; sun?: { value: THREE.Vector3 } };
+  type SkyU = { top?: { value: THREE.Color }; hor?: { value: THREE.Color }; sun?: { value: THREE.Vector3 }; dust?: { value: number } };
   let skyU: SkyU | null = null, skyAt = 0;
   const findSky = () => {
     for (const c of camera.children) {
@@ -249,6 +251,8 @@ export function createDayNight(o: DayNightOpts) {
 
   const cur = { top: new THREE.Color(), hor: new THREE.Color(), hs: new THREE.Color(), hg: new THREE.Color(), kc: new THREE.Color(), gc: new THREE.Color() };
   const W = new THREE.Color(1, 1, 1);
+  const hzC = new THREE.Color(), hzTop = new THREE.Color(), hzLight = new THREE.Color();
+  const SUN_DUST = new THREE.Color(1, 0.62, 0.34);
   const sunV = new THREE.Vector3(), moonV = new THREE.Vector3();
   /** Stato del giorno all'ora u: interpola i fotogrammi chiave. */
   function sample(u: number) {
@@ -302,21 +306,23 @@ export function createDayNight(o: DayNightOpts) {
       skyAt = performance.now();
       skyU = findSky();
     }
+    // polvere: l'aria prende il colore della polvere (tinto dall'ora: arancio al tramonto, scura di notte);
+    // il sole si vela e si scalda, la luce diffusa cresce (ombre più morbide), il cielo diventa un muro ambra
     const hazeAmount = haze?.amount ?? 0;
-    if (haze) {
-      cur.top.lerp(haze.color, hazeAmount * 0.6);
-      cur.hor.lerp(haze.color, hazeAmount * 0.72);
-    }
-    tTop(cur.top);
-    tHor(cur.hor);
-    tFog(cur.hor);
+    const hz = hzC.copy(haze?.color ?? W).multiply(cur.hor);
+    hzTop.copy(hz).multiplyScalar(0.82);
+    hzLight.copy(hz).multiplyScalar(1.6);
+    tTop(cur.top, 1, hzTop, hazeAmount * 0.9);
+    tHor(cur.hor, 1, hz, hazeAmount * 0.96);
+    tFog(cur.hor, 1, hz, hazeAmount * 0.98);
     if (skyU?.sun) skyU.sun.value.copy(sunV);
-    tHs(cur.hs);
-    tHg(cur.hg);
-    tHi(S.hi);
-    tKc(cur.kc);
-    tKi(S.ki * swK * (1 - hazeAmount * 0.32));
-    tEx(S.ex * (1 - hazeAmount * 0.13));
+    if (skyU?.dust) skyU.dust.value = hazeAmount;
+    tHs(cur.hs, 1, hzLight, hazeAmount * 0.55);
+    tHg(cur.hg, 1, hzLight, hazeAmount * 0.3);
+    tHi(S.hi * (1 + hazeAmount * 0.18));
+    tKc(cur.kc, 1, SUN_DUST, hazeAmount * 0.6);
+    tKi(S.ki * swK * (1 - hazeAmount * 0.42));
+    tEx(S.ex * (1 - hazeAmount * 0.08));
     tBs(1 + S.bl, 0);
     tBt(1 - S.bl * 0.35);
     // fari e anelli delle isole brillano di più col buio

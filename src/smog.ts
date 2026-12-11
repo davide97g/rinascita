@@ -44,9 +44,11 @@ export function createSmog(field: Field, fog: THREE.Fog, low: boolean) {
   const mesh = new THREE.InstancedMesh(geometry, material, size * size);
   mesh.frustumCulled = false;
   const matrix = new THREE.Matrix4();
-  const day = new THREE.Color(0x69705a), dark = new THREE.Color(0x34392d);
+  // polvere: le lame di smog sono ocra scuro; l'aria (cielo e nebbia, in daynight) va verso l'ambra
+  const day = new THREE.Color(0x8a6a48), dark = new THREE.Color(0x3a2e27);
+  const airDay = new THREE.Color(0xc39066), airNight = new THREE.Color(0x6a5446);
   let sampleAt = -Infinity;
-  const haze = { amount: 0, color: uniforms.color.value };
+  const haze = { amount: 0, color: new THREE.Color(), local: 0 };
   let target = 0;
 
   function pollution(x: number, z: number) {
@@ -64,9 +66,11 @@ export function createSmog(field: Field, fog: THREE.Fog, low: boolean) {
   }
 
   // Lo smog aggiorna la visibilità e passa al ciclo giorno/notte il colore dell’aria.
-  function update(x: number, z: number, dt: number, now: number, night: number, force = false) {
+  /** `base` = polvere di fondo della zona (0..1): l'orizzonte resta velato finché la zona non è pulita. */
+  function update(x: number, z: number, dt: number, now: number, night: number, base = 0, force = false) {
     uniforms.time.value = now;
-    haze.color.copy(day).lerp(dark, night);
+    uniforms.color.value.copy(day).lerp(dark, night);
+    haze.color.copy(airDay).lerp(airNight, night);
     if (force || now - sampleAt >= 0.3) {
       sampleAt = now;
       target = pollution(x, z);
@@ -83,9 +87,12 @@ export function createSmog(field: Field, fog: THREE.Fog, low: boolean) {
       alpha.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
     }
-    haze.amount = force ? target : THREE.MathUtils.damp(haze.amount, target, 2.2, dt);
-    fog.near = THREE.MathUtils.lerp(120, 23, haze.amount);
-    fog.far = THREE.MathUtils.lerp(low ? 650 : 950, 116, haze.amount);
+    haze.local = force ? target : THREE.MathUtils.damp(haze.local, target, 2.2, dt);
+    const want = Math.max(haze.local, base);
+    haze.amount = force ? want : THREE.MathUtils.damp(haze.amount, want, 1.4, dt);
+    // aria piena di polvere: si vede poco lontano, il mondo pulito torna limpido
+    fog.near = THREE.MathUtils.lerp(120, 12, haze.amount);
+    fog.far = THREE.MathUtils.lerp(low ? 650 : 950, 135, Math.pow(haze.amount, 0.8));
     return haze;
   }
 

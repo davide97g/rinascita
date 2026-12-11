@@ -55,6 +55,12 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   (60%, 100% con "Turni di notte"). Il server salva lo stato e i kg/s dei robot; al ritorno dice quanto tempo è
   passato col suo orologio e il gioco mostra il recupero con il mondo che si pulisce sotto gli occhi.
 
+- Atmosfera "polvere" (`src/atmosphere.ts`, `src/smog.ts`, `src/daynight.ts`): finché la zona è sporca l'aria è
+  ambra e spessa (nebbia corta, sole velato con alone, luce calda e morbida, pulviscolo nel vento, seppia e grana
+  sullo schermo), oltre il bordo una skyline di cumuli, torri di balle compattate e gru che sfuma nella foschia. Pulendo
+  l'aria si schiarisce: all'80% di zona pulita è limpida. HUD da strumentazione d'officina (pannelli fuliggine,
+  etichette ambra, cifre JetBrains Mono, titoli Big Shoulders). Confronto con SCRAPSCRAP: `concept/gap-scrapscrap.md`.
+  Test: `?dust=0..1` blocca la polvere.
 - Confronti col mondo vero (`src/compare.ts`): a ogni soglia di tonnellate raccolte (0,1 t … 50.000 t) un banner tipo
   "Come il Brasile in un'ora", lo storico nella scheda Mappa. Rifiuti urbani annui per paese: World Bank, What a Waste
   2.0 (CC BY 4.0); Italia: ISPRA, Rapporto Rifiuti Urbani 2025 (29,9 Mt nel 2024).

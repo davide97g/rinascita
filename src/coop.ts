@@ -474,7 +474,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
     cv.width = 256;
     cv.height = 64;
     const c = cv.getContext('2d')!;
-    c.font = '900 30px Nunito, Arial, sans-serif';
+    c.font = '700 30px "JetBrains Mono", Menlo, monospace';
     const w = Math.min(244, c.measureText(text).width + 28);
     c.fillStyle = '#1f2430';
     c.beginPath();

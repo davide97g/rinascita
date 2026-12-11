@@ -14,6 +14,7 @@ import { setNight } from './audio';
 import { createTerrain, groundY } from './terrain';
 import { createTrashView } from './trashView';
 import { createSmog } from './smog';
+import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
@@ -73,11 +74,14 @@ scene.fog = new THREE.Fog(SKY_HOR.clone(), 120, low ? 650 : 950);
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { top: { value: SKY_TOP }, hor: { value: SKY_HOR }, sun: { value: new THREE.Vector3(0.5, 0.55, 0.3).normalize() } },
+      uniforms: { top: { value: SKY_TOP }, hor: { value: SKY_HOR }, sun: { value: new THREE.Vector3(0.5, 0.55, 0.3).normalize() }, dust: { value: 0 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix * vec4(position, 0.)).xyz); /* direzione nel mondo: la cupola segue la camera anche quando ruota */ gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
-      fragmentShader: `uniform vec3 top, hor, sun; varying vec3 vD;
-        void main(){ float h = clamp(vD.y, 0., 1.); vec3 c = mix(hor, top, pow(h, .55));
-          float s = max(0., dot(normalize(vD), sun)); c += vec3(1., .9, .7) * (pow(s, 600.) * 3. + pow(s, 12.) * .25);
+      fragmentShader: `uniform vec3 top, hor, sun; uniform float dust; varying vec3 vD;
+        void main(){ float h = clamp(vD.y, 0., 1.); vec3 c = mix(hor, top, pow(h, mix(.55, 1.6, dust)));
+          // con la polvere il sole è un disco pallido dentro un alone largo (si può guardare)
+          float s = max(0., dot(normalize(vD), sun));
+          c += vec3(1., .9, .7) * (pow(s, mix(600., 900., dust)) * mix(3., 1.4, dust) + pow(s, 12.) * .25);
+          c += vec3(1., .78, .52) * (pow(s, 4.) * .5 + pow(s, 40.) * .6) * dust;
           c = mix(c, hor * 1.02, smoothstep(.05, -.02, vD.y)); gl_FragColor = vec4(c, 1.); }`,
     }),
   );
@@ -100,6 +104,8 @@ composer.addPass(renderPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.5, 0.92);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+const grade = createGrade(low); // polvere: seppia, vignetta, grana (src/atmosphere.ts)
+composer.addPass(grade.pass);
 
 // qualità adattiva: se i frame rallentano cala la risoluzione (fino al 55%), quando torna fluido risale
 let quality = 1;
@@ -152,6 +158,10 @@ const terrain = createTerrain(field);
 scene.add(terrain.group);
 const smog = createSmog(field, scene.fog as THREE.Fog, low);
 scene.add(smog.mesh);
+const backdrop = createBackdrop(scene.fog as THREE.Fog); // orizzonte: cumuli e torri di balle nella foschia
+scene.add(backdrop.mesh);
+const motes = createMotes(low);
+scene.add(motes.points);
 scene.add(createScenery()); // lampioni, casolari, palazzi, pini… del tema (src/scenery.ts)
 const view = createTrashView(field, low);
 scene.add(view.root);
@@ -285,7 +295,7 @@ const _trailAt = new THREE.Vector3();
 const root = () => (toolModel?.mount === 'ride' ? toolModel.group : bidino.group);
 
 // ---------- camera ----------
-const cam = { yaw: 0, pitch: 0.42, dist: 7, lift: 0, dragAt: -10, target: new THREE.Vector3() };
+const cam = { yaw: 0, pitch: 0.34, dist: 7, lift: 0, dragAt: -10, target: new THREE.Vector3() };
 
 // ---------- input ----------
 const keys = new Set<string>();
@@ -1421,7 +1431,9 @@ function updateCamera(dt: number) {
     camera.position.y += (Math.random() - 0.5) * shake * 0.3;
     shake *= Math.exp(-dt * 6);
   }
-  camera.lookAt(cam.target);
+  // inquadratura da film: lo sguardo punta un po' sopra Bidino, che sta nel terzo basso, e lascia vedere l'orizzonte
+  // (meno quando la camera sale: recupero a gioco chiuso, boss)
+  camera.lookAt(_v.copy(cam.target).setY(cam.target.y + dist * 0.2 * (1 - Math.min(1, cam.lift * 3)) * (1 - camAim.back)));
   const wantFov = 55 + fov + (frenzy > 0 ? 6 : 0);
   if (Math.abs(camera.fov - wantFov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 6);
@@ -2299,8 +2311,13 @@ function frame(t: number) {
   mark('view');
   nature.update(P.x, P.z, now);
   terrain.uniforms.uTime.value = now;
-  const haze = smog.update(P.x, P.z, dt, now, dn.state.night);
+  // polvere di fondo: finché la zona dove sei non è pulita l'aria resta velata (all'80% di pulito è limpida)
+  const zoneDust = q.has('dust') ? Number(q.get('dust')) : Math.max(0, 1 - field.zonePct(Math.max(0, zoneAt(P.x, P.z))) / 0.8) * 0.62; // ?dust=0..1 per le prove
+  const haze = smog.update(P.x, P.z, dt, now, dn.state.night, zoneDust);
   dn.update(dt, coop ? coop.playTime() : s.play, P.x, P.z, cleanAt, now, haze); // in multiplayer segue l'ora della stanza
+  grade.update(haze.amount, now, camera.aspect);
+  motes.update(camera.position, now, haze.amount, (scene.fog as THREE.Fog).color, renderer.getPixelRatio());
+  backdrop.update(haze.amount, SUN_DIR);
   setNight(dn.state.night); // grilli e gufo
   setMood(dn.state.night > 0.5 ? 'notte' : 'tema'); // brani Suno (se ci sono): di notte il suo
   mark('nature');

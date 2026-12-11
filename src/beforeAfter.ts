@@ -386,7 +386,7 @@ export function createBeforeAfter(o: BeforeAfterOpts) {
       g.fillRect(0, 0, cv.width, cv.height);
       drawLogo(g, pad + 4, 56, 44);
       g.fillStyle = '#1f2430';
-      g.font = '30px "Lilita One", "Arial Black", sans-serif';
+      g.font = '800 32px "Big Shoulders Display", "Arial Narrow", sans-serif';
       g.textAlign = 'right';
       g.fillText(ZONES[z].name, cv.width - pad - 4, 54);
       g.textAlign = 'left';
@@ -402,7 +402,7 @@ export function createBeforeAfter(o: BeforeAfterOpts) {
         rrect(g, x, y, SW, SH, 16);
         g.stroke();
         const label = i ? "Com'è" : "Com'era";
-        g.font = '30px "Lilita One", "Arial Black", sans-serif';
+        g.font = '800 32px "Big Shoulders Display", "Arial Narrow", sans-serif';
         g.lineJoin = 'round';
         g.lineWidth = 6;
         g.strokeText(label, x + 16, y + 42);

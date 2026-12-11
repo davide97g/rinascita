@@ -20,7 +20,7 @@ function signTexture(lines: string[], bg: string, fg: string, w = 512, h = 256) 
   g.textBaseline = 'middle';
   lines.forEach((l, i) => {
     const size = i === 0 ? h * 0.3 : h * 0.13;
-    g.font = `900 ${size}px "Lilita One", "Arial Black", sans-serif`;
+    g.font = `900 ${size}px "Big Shoulders Display", "Arial Narrow", sans-serif`;
     g.fillText(l, w / 2, h * (lines.length === 1 ? 0.5 : i === 0 ? 0.36 : 0.62 + (i - 1) * 0.16), w - 40);
   });
   const t = new THREE.CanvasTexture(c);
