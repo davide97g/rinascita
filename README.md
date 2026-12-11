@@ -12,6 +12,10 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
+- Smontare (`src/breakup.ts`): gli ingombranti (da gomme e sedie in su) quando si staccano da terra si spaccano nei
+  loro pezzi veri (la geometria del modello tagliata a blocchi: 3 pezzi per gomme e sedie, 5 frigo e divani, 7 auto,
+  9 container, 12 colossi). I pezzi rimbalzano, il metallo fa scintille e il vetro schegge, poi entrano nel bocchettone
+  uno alla volta: peso, combo e xp arrivano pezzo per pezzo, album e missioni contano il rifiuto una volta sola.
 - Feeling della raccolta: ogni rifiuto ha un materiale (metallo, plastica, vetro, carta, morbido, gomma,
   elettronica) col suo suono; i pezzi resistono (si inclinano, tremano, si stirano) e si strappano da terra con zolle
   e polvere; la combo suona note che salgono sull'accordo della musica ("Tutto Pulito!", funk-pop chiptune a 112 BPM

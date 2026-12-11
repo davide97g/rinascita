@@ -15,6 +15,7 @@ import { createTerrain, groundY } from './terrain';
 import { createTrashView } from './trashView';
 import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
+import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
 import { makeBidino } from './models/bidino';
@@ -168,6 +169,7 @@ scene.add(view.root);
 const nature = createNature(field, low);
 scene.add(nature.root);
 const fx = createFx(scene);
+const sparks = createSparks(scene); // scintille e schegge quando un ingombrante si spacca (src/breakup.ts)
 const home = buildHome();
 home.position.y = groundY(0, 0);
 scene.add(home);
@@ -430,7 +432,7 @@ const daily = createDaily({
 });
 
 // ---------- volo dei rifiuti verso il bocchettone ----------
-type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo | 'net'; id: number; free: boolean; dustT: number }; // 'net' = raccolto da un altro giocatore (multiplayer)
+type Flyer = { mesh: THREE.Object3D; kind: number; kg: number; t: number; pull: number; dur: number; from: THREE.Vector3; to: () => THREE.Vector3; spin: THREE.Vector3; q0: THREE.Quaternion; s0: number; by: 'me' | Robo | 'net'; id: number; free: boolean; dustT: number; broken?: number }; // 'net' = raccolto da un altro giocatore (multiplayer)
 
 // ---------- vibrazione (solo telefono) ----------
 let buzzAt = 0;
@@ -457,6 +459,7 @@ function freeMesh(kind: number, m: THREE.Object3D) {
 function drawFlyers() {
   for (const im of flyInst.values()) im.count = 0;
   for (const f of flyers) {
+    if (f.broken !== undefined) continue; // spaccato: volano i suoi pezzi (frags)
     let im = flyInst.get(f.kind);
     if (!im) {
       im = new THREE.InstancedMesh(trashGeometry(TRASH[f.kind].id), trashMaterial, 192);
@@ -502,6 +505,7 @@ const easeIn = (x: number) => x * x * x;
 function updateFlyers(dt: number) {
   for (let i = flyers.length - 1; i >= 0; i--) {
     const f = flyers[i];
+    if (f.broken !== undefined) continue;
     f.t += dt;
     const target = f.to();
     const tr = TRASH[f.kind];
@@ -554,6 +558,11 @@ function updateFlyers(dt: number) {
       }
       f.from.copy(f.mesh.position);
       f.q0.copy(f.mesh.quaternion);
+      // gli ingombranti si spaccano nei loro pezzi e arrivano un pezzo alla volta
+      if (piecesFor(tr.tier, isBig(f.id))) {
+        breakApart(f);
+        continue;
+      }
     }
     const k = Math.min(1, (f.t - f.pull) / f.dur);
     const e = easeIn(k) * 0.85 + k * 0.15;
@@ -571,6 +580,106 @@ function updateFlyers(dt: number) {
       flyers.splice(i, 1);
       freeMesh(f.kind, f.mesh);
       arrive(f);
+    }
+  }
+}
+
+// ---------- smontare: i pezzi di un ingombrante spaccato ----------
+type Frag = { mesh: THREE.Mesh; f: Flyer; kg: number; v: THREE.Vector3; w: THREE.Vector3; t: number; wait: number; fly: boolean; t0: number; dur: number; from: THREE.Vector3; q0: THREE.Quaternion; s0: number; half: number };
+const frags: Frag[] = [];
+const _ax = new THREE.Vector3();
+function breakApart(f: Flyer) {
+  const tr = TRASH[f.kind];
+  const pieces = splitGeometry(tr.id, trashGeometry(tr.id), piecesFor(tr.tier, isBig(f.id)));
+  if (!pieces.length) return void (f.broken = undefined);
+  f.broken = pieces.length;
+  f.mesh.scale.setScalar(f.s0);
+  f.mesh.updateMatrix();
+  const center = f.mesh.position;
+  const share = f.kg / pieces.length;
+  const near = f.by === 'me' || Math.hypot(center.x - P.x, center.z - P.z) < 40;
+  pieces.forEach((pc, i) => {
+    const mesh = new THREE.Mesh(pc.geo, trashMaterial);
+    mesh.castShadow = near;
+    mesh.position.copy(pc.offset).applyMatrix4(f.mesh.matrix);
+    mesh.quaternion.copy(f.mesh.quaternion);
+    mesh.scale.setScalar(f.s0);
+    scene.add(mesh);
+    // via dal centro, un po' in alto; i pezzi grossi meno veloci
+    const dir = _v.subVectors(mesh.position, center).setY(0);
+    if (dir.lengthSq() < 1e-4) dir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+    dir.normalize();
+    const pow = (2 + Math.random() * 2.5) * (1 + 0.12 * Math.max(0, tr.tier - 3));
+    frags.push({
+      mesh, f, kg: share, t: 0, fly: false, t0: 0, dur: 0.4,
+      v: new THREE.Vector3(dir.x * pow, 2.6 + Math.random() * 2.8, dir.z * pow),
+      w: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(9),
+      wait: 0.5 + i * 0.075 + Math.random() * 0.15,
+      from: new THREE.Vector3(), q0: new THREE.Quaternion(), s0: f.s0, half: pc.r * f.s0 * 0.45,
+    });
+  });
+  // scintille dal metallo, schegge dal vetro, nuvola dal resto
+  const mat = MAT[tr.id];
+  if (near) {
+    _v.copy(center).setY(center.y + 0.2);
+    if (mat === 'metal' || mat === 'tech') sparks.burst(_v, 12 + tr.tier * 5, 'metal', 1 + tr.size * 0.15);
+    else if (mat === 'glass') sparks.burst(_v, 16, 'glass');
+    dust(_v, 0.6 + tr.size * 0.6, 3 + tr.tier);
+  }
+}
+function updateFrags(dt: number) {
+  for (let i = frags.length - 1; i >= 0; i--) {
+    const fr = frags[i], m = fr.mesh;
+    fr.t += dt;
+    if (!fr.fly) {
+      // rimbalza: gravità, terra, attrito
+      fr.v.y -= 16 * dt;
+      m.position.addScaledVector(fr.v, dt);
+      const wl = fr.w.length();
+      if (wl > 0.01) m.quaternion.premultiply(_q.setFromAxisAngle(_ax.copy(fr.w).multiplyScalar(1 / wl), wl * dt));
+      const gy = groundY(m.position.x, m.position.z) + fr.half;
+      if (m.position.y < gy) {
+        m.position.y = gy;
+        if (fr.v.y < -2.5) {
+          dust(m.position, 0.3 + fr.half, 1);
+          if (fr.f.by === 'me' && Math.random() < 0.5) sfx.hit(MAT[TRASH[fr.f.kind].id], 1, 0);
+        }
+        fr.v.y *= -0.3;
+        fr.v.x *= 0.62;
+        fr.v.z *= 0.62;
+        fr.w.multiplyScalar(0.6);
+      }
+      if (fr.t >= fr.wait) {
+        fr.fly = true;
+        fr.t0 = fr.t;
+        fr.from.copy(m.position);
+        fr.q0.copy(m.quaternion);
+        fr.dur = 0.28 + Math.min(0.35, fr.from.distanceTo(fr.f.to()) * 0.04);
+      }
+      continue;
+    }
+    const k = Math.min(1, (fr.t - fr.t0) / fr.dur);
+    const e = easeIn(k) * 0.85 + k * 0.15;
+    const target = fr.f.to();
+    _v.lerpVectors(fr.from, target, e);
+    _v.y += Math.sin(k * Math.PI) * (0.4 + fr.from.distanceTo(target) * 0.1);
+    m.position.copy(_v);
+    m.quaternion.copy(fr.q0).multiply(_q.setFromAxisAngle(_ax.set(0.3, 1, 0.2).normalize(), k * 6));
+    const sq = 1 - Math.pow(k, 4) * 0.92;
+    m.scale.setScalar(fr.s0 * sq);
+    if (k >= 1) {
+      frags.splice(i, 1);
+      scene.remove(m);
+      const f = fr.f;
+      f.broken!--;
+      f.kg = Math.max(0, f.kg - fr.kg);
+      const last = f.broken === 0;
+      arrive(f, { kg: fr.kg, last });
+      if (last) {
+        const j = flyers.indexOf(f);
+        if (j >= 0) flyers.splice(j, 1);
+        freeMesh(f.kind, f.mesh);
+      }
     }
   }
 }
@@ -663,40 +772,47 @@ function updateClods(dt: number) {
 
 // ---------- arrivo nel bocchettone: soldi, suoni, scritte ----------
 let gainAcc = 0, gainAt = 0;
-function arrive(f: Flyer) {
+/** Un rifiuto (o, se spaccato, uno dei suoi pezzi: `part`) entra nel bocchettone. Il rifiuto conta una volta sola
+ * (album, missioni a pezzi, carta del colosso) all'ultimo pezzo; peso, combo e xp arrivano pezzo per pezzo. */
+function arrive(f: Flyer, part?: { kg: number; last: boolean }) {
   const t = TRASH[f.kind];
-  if (f.by === 'me') G.stash(s, f.kg);
-  else if (f.by !== 'net') earnBots(f.kg);
+  const kg = part ? part.kg : f.kg;
+  const whole = !part || part.last;
+  if (f.by === 'me') G.stash(s, kg);
+  else if (f.by !== 'net') earnBots(kg);
   const nz = f.to();
-  dust(nz, 0.25 + t.tier * 0.12, 2);
+  dust(nz, 0.25 + (part ? 1 : t.tier) * 0.12, 2);
   if (f.by === 'me') {
-    sfx.hit(MAT[t.id], t.tier, combo + 1);
-    if (t.tier >= 2) buzz(t.tier >= 4 ? [25, 30, 40] : 4 + t.tier * 3, t.tier >= 4 ? 0 : 0.06);
-    toolKick = Math.min(1, toolKick + 0.25 + t.tier * 0.1);
-    gainAcc += f.kg;
+    sfx.hit(MAT[t.id], part && !part.last ? Math.max(1, t.tier - 2) : t.tier, combo + 1);
+    if (t.tier >= 2) buzz(t.tier >= 4 && whole ? [25, 30, 40] : 4 + Math.min(t.tier, 3) * 3, t.tier >= 4 && whole ? 0 : 0.06);
+    toolKick = Math.min(1, toolKick + 0.25 + (part ? 0.15 : t.tier * 0.1));
+    gainAcc += kg;
     // combo: pezzi uno dopo l'altro senza pause
     combo++;
     comboT = 1.4;
-    s.binBonus += f.kg * F.comboBonus(combo);
+    s.binBonus += kg * F.comboBonus(combo);
     const fn = s.fun;
     if (combo > fn.bestCombo) fn.bestCombo = combo;
     comboShow();
     if (combo === F.FRENZY_AT && frenzyCd <= 0) startFrenzy();
-    fn.counts[t.id] = (fn.counts[t.id] || 0) + 1;
-    const ups = F.addXp(fn, f.kg);
+    const ups = F.addXp(fn, kg);
     if (ups) levelUp();
     for (const m of fn.missions) {
-      if (m.kind === 'kind' && m.ref === t.id) m.got++;
-      if (m.kind === 'kg') m.got += f.kg;
-      if (m.kind === 'big' && t.tier >= 3) m.got++;
+      if (m.kind === 'kg') m.got += kg;
       if (m.kind === 'combo') m.got = Math.max(m.got, combo);
+    }
+    if (!whole) return;
+    fn.counts[t.id] = (fn.counts[t.id] || 0) + 1;
+    for (const m of fn.missions) {
+      if (m.kind === 'kind' && m.ref === t.id) m.got++;
+      if (m.kind === 'big' && t.tier >= 3) m.got++;
     }
     const st = F.STAR_STEPS(t.id);
     if (st.includes(fn.counts[t.id])) sideNote('Album', `${t.name} ×${fn.counts[t.id]}`, '★'.repeat(F.stars(t.id, fn.counts[t.id])));
     if (fov < 6 && t.tier >= 4) fov += 1.5 + t.tier * 0.5;
     const first = !s.seen.includes(t.id);
     if (first) s.seen.push(t.id);
-    if (t.tier >= 4 || first) bigCard(t.name, f.kg, first);
+    if (t.tier >= 4 || first) bigCard(t.name, part ? t.kg : f.kg, first);
     if (t.tier >= 4) {
       sfx.bigOne();
       shake = Math.min(1, shake + 0.15 * (t.tier - 2));
@@ -2293,6 +2409,8 @@ function frame(t: number) {
     toolModel?.anim(now, dt, { speed: 0, sucking: false, power: 0 });
   }
   updateFlyers(dt);
+  updateFrags(dt);
+  sparks.update(dt, groundY, renderer.getPixelRatio());
   drawFlyers();
   mark('flyers');
   updatePuffs(dt);
@@ -2630,5 +2748,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };
