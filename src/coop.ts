@@ -221,7 +221,7 @@ export function createCoop(ctx: CoopCtx, param: string) {
     for (const c of inflight.values()) s += c;
     return s;
   };
-  function sendEarn(t: 'unload' | 'bonus' | 'robots' | 'lift', body: Record<string, number>, c: number) {
+  function sendEarn(t: 'unload' | 'bonus' | 'robots' | 'lift' | 'find', body: Record<string, number>, c: number) {
     if (!online) return false;
     const n = ++seq;
     inflight.set(n, c);
@@ -792,12 +792,26 @@ export function createCoop(ctx: CoopCtx, param: string) {
         this.unloadPart(kg, c);
         return this.unloadDone();
       }
-      if (!sendEarn('lift', { kg, c }, c)) setTimeout(() => this.lift(kg, c), 1500);
+      unsent += c; // sendEarn lo sposta fra quelli in volo
+      if (!sendEarn('lift', { kg, c }, c)) {
+        unsent -= c;
+        setTimeout(() => this.lift(kg, c), 1500);
+      }
     },
     /** Gru guidata adesso (posa, ~8 al secondo) o lasciata (null). */
     crane(st: { c: number; y: number; r: number; h: number; k: number } | null) {
       if (!caps.includes('crane')) return;
       send(st ? { t: 'crane', c: st.c, y: +st.y.toFixed(3), r: +st.r.toFixed(2), h: +st.h.toFixed(2), k: st.k } : { t: 'crane', c: -1 });
+    },
+    /** Esplorazione: luogo scoperto (p) o cassa aperta (c), pagati dal server una volta sola. */
+    find(k: 'p' | 'c', i: number, zone: number, c: number) {
+      if (!(c > 0)) return;
+      if (!caps.includes('find')) return this.bonus(c); // server vecchio
+      unsent += c; // sendEarn lo sposta fra quelli in volo
+      if (!sendEarn('find', { k: k === 'p' ? 1 : 2, i, z: zone, c }, c)) {
+        unsent -= c;
+        setTimeout(() => this.find(k, i, zone, c), 1500);
+      }
     },
     /** Premi locali (livello, missione, rifiuto d'oro). */
     bonus(c: number) {

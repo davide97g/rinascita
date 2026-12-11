@@ -19,6 +19,13 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   crediti come uno scarico (senza combo), balle sulla pila, album, missioni, xp. Esc esce. Coop: la posa va agli altri
   (`crane`, ~8/s), chi la vede guidata non può salirci, i crediti vanno nella cassa comune (`lift`, secchiello 8 t a
   400 kg/s sul server).
+- Esplorazione (`src/explore.ts`, stato in `State.explore`): 15 luoghi con un nome (3 per zona dalla discarica alla
+  costa), segnati da una lanterna ambra con una colonna di luce che passa la foschia; arrivarci a 20 m li scopre
+  (cartello col nome, lanterna verde, crediti). 30 casse sepolte (una per luogo, tre a caso per zona): spuntano quando
+  sopra resta al massimo un rifiuto, luccicano tra i cumuli prima; camminarci sopra le apre (crediti per zona, 1,5×
+  quelle dei luoghi). La mappa (officina, scheda Mappa) è velata dove Bidino non è passato (griglia 96×96, 56 m di
+  vista), con luoghi e casse aperte. Coop: esplorazione per giocatore in localStorage per stanza, crediti col
+  messaggio `find` (il server paga ogni luogo/cassa una volta per giocatore).
 - Piante e oggetti di scena Quaternius (CC0, `src/models/quaternius.ts`): `art/models/nature.glb` e `props.glb`, fatti da
   `bun run prep` (`tools/prep.ts`) dai pack in `~/Downloads/quaternius` (Stylized Nature MegaKit, Fantasy Props MegaKit,
   versioni Standard gratuite). Si caricano dopo l'avvio: querce, abeti e salici diventano CommonTree, Pine e TwistedTree

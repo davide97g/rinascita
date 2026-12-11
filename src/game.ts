@@ -1,4 +1,5 @@
 // Stato e regole di Trash-Me: soldi (kg riciclati), attrezzi, potenziamenti, robot per zona, salvataggio.
+import { freshExplore, type ExploreState } from './explore';
 // Il mondo (cosa è stato raccolto) vive in Field; qui c'è l'economia.
 import { BOTS, BOT_GROWTH, OFFLINE_CAP, OFFLINE_RATE, PERKS, TOOLS, TRACKS, ZONES, type Bot, type Tier, type Tool, type Track } from './data';
 import { Field } from './field';
@@ -31,6 +32,7 @@ export type State = {
   surprise: Surprise; // eventi a sorpresa e boss (src/events.ts, src/boss.ts)
   world: number; // mondo in cui si gioca = mondi già puliti (prestigio, src/worlds.ts); i salvataggi vecchi = 0
   style: Style; // cappello, vernice, scia (src/cosmetics.ts); i salvataggi vecchi prendono il default
+  explore?: ExploreState; // luoghi scoperti, casse aperte, mappa svelata (src/explore.ts); si azzera cambiando mondo
   pressed: number[]; // kg scaricati a ogni isola ecologica (pile di balle, src/tower.ts); si azzera cambiando mondo
   fieldV: number; // versione della disposizione dei rifiuti: se cambia, il mondo riparte sporco (FIELD_V)
 };
@@ -53,6 +55,7 @@ export function fresh(): State {
     world: 0,
     style: freshStyle(),
     pressed: [],
+    explore: freshExplore(),
     fieldV: FIELD_V,
   };
 }
@@ -68,6 +71,7 @@ export function migrate(s: State) {
     s.fieldV = FIELD_V;
     s.field = '';
     s.pressed = [];
+    s.explore = freshExplore();
     s.surprise = { ...s.surprise, bossHp: {}, bossAt: {} };
   }
   if (!s.tools.includes(STARTER)) {

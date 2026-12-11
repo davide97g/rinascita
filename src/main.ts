@@ -17,6 +17,7 @@ import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
+import { CHEST_REWARD, FOG, PLACE_REWARD, createExplore, freshExplore, type Explore } from './explore';
 import { CRANE, CraneCtl, buildCrane, buildCranePad, buildHopper, poseCrane, type CraneModel } from './crane';
 import { BENCH_PAD, PROP_COLLIDERS, buildWorkshop, updateWorkshops, workshopProps } from './workshop';
 import { updateLook } from './trashLook';
@@ -180,6 +181,8 @@ loadQuaternius().then((q) => {
   if (q) for (const b of benches) b.w.group.add(...workshopProps(q)); // barili, casse e incudine attorno ai banchi
 });
 const fx = createFx(scene);
+// esplorazione: luoghi nella foschia, casse sepolte, mappa velata
+let explore: Explore;
 const sparks = createSparks(scene); // scintille e schegge quando un ingombrante si spacca (src/breakup.ts)
 const home = buildHome();
 home.position.y = groundY(0, 0);
@@ -475,6 +478,28 @@ function remoteCrane(pid: string, nick: string, m: { c: number; y: number; r: nu
   const c = cranes.find((x) => x.st.i === m.c);
   if (!c || c === craneOn) return;
   c.remote = { pid, nick, at: now, y: m.y, r: m.r, h: m.h, k: m.k };
+}
+
+// ---------- esplorazione ----------
+/** In coop lo stato del gioco non si salva: l'esplorazione va in localStorage per stanza. */
+const exploreKey = () => `trashme-explore-${coop?.code}`;
+function exploreCoopLoad() {
+  try {
+    const raw = localStorage.getItem(exploreKey());
+    if (raw) return Object.assign(freshExplore(), JSON.parse(raw));
+  } catch {}
+  return freshExplore();
+}
+let exploreSavedAt = 0, exploreSaved = '';
+function exploreCoopSave() {
+  if (!coop?.code || now - exploreSavedAt < 3) return;
+  exploreSavedAt = now;
+  const v = JSON.stringify(s.explore);
+  if (v === exploreSaved) return;
+  exploreSaved = v;
+  try {
+    localStorage.setItem(exploreKey(), v);
+  } catch {}
 }
 function nearestBench() {
   let best = benches[0], bd = 1e9;
@@ -1265,7 +1290,7 @@ function levelUp() {
   banner(`LIVELLO ${fn.level}!`, `${F.title(fn.level)} · +${fmtKg(reward)} crediti`);
   if (fn.level >= CRANE.LEVEL && !localStorage.getItem('trashme-gru')) {
     localStorage.setItem('trashme-gru', '1');
-    banner('GRU SBLOCCATE!', 'Sali sulla pedana GRU dietro le isole ecologiche: solleva gli ingombranti troppo grossi per il tuo attrezzo.');
+    banner('GRU SBLOCCATE!', 'Sali sulla pedana GRU dietro le isole ecologiche: la bocchetta gigante aspira anche gli ingombranti.');
   }
   fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.2, P.z), 100, 1);
   sfx.reborn();
@@ -2592,6 +2617,17 @@ function renderShopPane(force: boolean) {
     cv.id = 'map';
     pane.appendChild(cv);
     drawMap();
+    {
+      const ex = s.explore!;
+      const r = document.createElement('div');
+      r.className = 'zrow';
+      r.innerHTML = `<div><span></span><small></small></div>`;
+      (r.querySelector('span') as HTMLElement).textContent = `Luoghi scoperti ${ex.places.length}/${explore.places.length} · casse aperte ${ex.chests.length}/${explore.chests.length}`;
+      (r.querySelector('small') as HTMLElement).textContent = ex.places.length
+        ? explore.places.filter((p) => ex.places.includes(p.i)).map((p) => p.name).join(' · ')
+        : 'Segui le lanterne nella foschia. Le casse sono sepolte sotto i cumuli: pulisci e luccicano.';
+      pane.appendChild(r);
+    }
     ZONES.forEach((z, i) => {
       const r = document.createElement('div');
       r.className = 'zrow';
@@ -2682,6 +2718,53 @@ function drawMap() {
     c.arc(toPx(Math.cos(a) * r), toPx(Math.sin(a) * r), 5, 0, 7);
     c.fill();
     c.stroke();
+  }
+  // nebbia: dove Bidino non è ancora passato
+  {
+    const fi = new ImageData(FOG, FOG);
+    for (let j = 0; j < FOG; j++)
+      for (let i = 0; i < FOG; i++) if (!explore.seen(i, j)) fi.data.set([22, 19, 15, 240], (j * FOG + i) * 4);
+    const ft = document.createElement('canvas');
+    ft.width = ft.height = FOG;
+    ft.getContext('2d')!.putImageData(fi, 0, 0);
+    c.imageSmoothingEnabled = true;
+    c.drawImage(ft, 0, 0, W, W); // sfumata: bordi morbidi
+  }
+  const ex = s.explore!;
+  const fogAt = (x: number, z: number) => !explore.seen(Math.floor(((x + HALF) / WORLD) * FOG), Math.floor(((z + HALF) / WORLD) * FOG));
+  // casse aperte
+  for (const ch of explore.chests) {
+    if (!ex.chests.includes(ch.i)) continue;
+    c.fillStyle = '#d9a63a';
+    c.strokeStyle = '#1f2430';
+    c.lineWidth = 1.5;
+    c.fillRect(toPx(ch.x) - 3.5, toPx(ch.z) - 3, 7, 6);
+    c.strokeRect(toPx(ch.x) - 3.5, toPx(ch.z) - 3, 7, 6);
+  }
+  // luoghi: nome se scoperto, ? se la zona è svelata ma non ci sei ancora arrivato
+  c.textAlign = 'center';
+  c.font = '700 11px "Barlow", system-ui, sans-serif';
+  for (const p of explore.places) {
+    const found = ex.places.includes(p.i);
+    if (!found && fogAt(p.x, p.z)) continue;
+    const x = toPx(p.x), y = toPx(p.z);
+    c.fillStyle = found ? '#7dffa0' : '#ffb347';
+    c.strokeStyle = '#1f2430';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(x, y - 6);
+    c.lineTo(x + 5, y);
+    c.lineTo(x, y + 6);
+    c.lineTo(x - 5, y);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    const label = found ? p.name : '?';
+    c.lineWidth = 3;
+    c.strokeStyle = 'rgba(20, 16, 12, 0.85)';
+    c.strokeText(label, x, y - 10);
+    c.fillStyle = '#f4ead8';
+    c.fillText(label, x, y - 10);
   }
   c.fillStyle = '#ff5a4a';
   c.strokeStyle = '#fff';
@@ -2934,6 +3017,8 @@ function frame(t: number) {
     updatePlayer(dt);
     updateBench();
     updateCranes(dt);
+    explore.update(dt, now);
+    exploreCoopSave();
     if (!coop) surprise.update(dt); // eventi a sorpresa e boss (non in multiplayer)
     mark('player');
     updateRobots(dt);
@@ -3118,6 +3203,39 @@ const share = createShare({
   onOpen: () => void (mouseSuck = keySuck = false),
 });
 
+explore = createExplore({
+  scene, field, P,
+  state: () => (s.explore ||= freshExplore()),
+  zoneOpen: (z) => G.zoneOpen(field, z),
+  dust: (x, z) => dust(_v.set(x, groundY(x, z) + 0.3, z), 1.2, 8),
+  onPlace(p) {
+    const c = PLACE_REWARD(p.zone) * G.creditMult(s);
+    s.kg += c;
+    coop?.find('p', p.i, p.zone, c);
+    const ex = s.explore!;
+    banner(p.name, `luogo scoperto · ${ex.places.length}/${explore.places.length} · +${fmtKg(c)} crediti`);
+    fx.confetti(new THREE.Vector3(P.x, groundY(P.x, P.z) + 1.5, P.z), 60, 0.8);
+    sfx.reborn();
+    buzz([30, 40, 60], 0);
+    if (!coop) save();
+  },
+  onChest(c) {
+    const r = CHEST_REWARD[c.zone] * (c.place >= 0 ? 1.5 : 1) * G.creditMult(s);
+    s.kg += r;
+    coop?.find('c', c.i, c.zone, r);
+    const at = new THREE.Vector3(c.x, groundY(c.x, c.z) + 1, c.z);
+    fx.confetti(at, 90, 1);
+    fx.gold(at, 1.4);
+    floatAt(c.x, c.z, '+' + fmtKg(r) + ' crediti', true);
+    banner('CASSA TROVATA!', `${c.place >= 0 ? explore.places[c.place].name : 'sepolta sotto i rifiuti'} · +${fmtKg(r)} crediti`);
+    sfx.bigOne();
+    shake = Math.min(1, shake + 0.25);
+    buzz([30, 30, 80], 0);
+    hud();
+    if (!coop) save();
+  },
+});
+
 // ---------- avvio ----------
 async function boot() {
   let away = 0, fromServer = false;
@@ -3212,6 +3330,8 @@ async function boot() {
     P.z = z;
   }
   cam.yaw = P.h + Math.PI;
+  if (coop) s.explore = exploreCoopLoad();
+  explore.reset(); // stato caricato: luoghi scoperti, casse aperte, nebbia della mappa
   knownOpen = G.zonesOpen(field);
   for (let z = 0; z < ZONES.length; z++) s.fun.milestones[z] = Math.max(s.fun.milestones[z] ?? 0, Math.floor(field.zonePct(z) * 10));
   fillMissions();
@@ -3325,5 +3445,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, cranes, enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, cranes, get explore() { return explore; }, openTab: (t: Tab) => ((tab = t), openShop()), enterCrane, exitCrane, setCraneSuck: (v: boolean) => (craneSuck = v), TRASH, music: musicDebug, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };
