@@ -2930,6 +2930,8 @@ async function boot() {
   fillMissions();
   levelHud();
   terrain.refreshAll();
+  // la natura è nata col campo vuoto (prima del salvataggio): rilegge tutte le celle, già cresciuta
+  nature.cellsChanged({ *[Symbol.iterator]() { for (let c = 0; c < field.cellZone.length; c++) yield c; } }, true);
   field.dirty.clear();
   const qc = q.get('char');
   if (qc && MAKERS[qc]) {
