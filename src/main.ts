@@ -17,6 +17,7 @@ import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
+import { BENCH_PAD, buildWorkshop } from './workshop';
 import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
@@ -188,6 +189,17 @@ scene.add(stacks.root);
 let stacksFor: G.State | null = null;
 const tower = createTower(-7.5, -3, groundY(-7.5, -3));
 scene.add(tower.group);
+// officina del rifugio (src/workshop.ts): sali sulla pedana e si apre lo shop, la camera guarda il banco
+const BENCH = { x: -5, z: 4.5 };
+const bench = buildWorkshop();
+bench.group.position.set(BENCH.x, groundY(BENCH.x, BENCH.z), BENCH.z);
+scene.add(bench.group);
+let benchIn = false, atBench = false, benchK = 0;
+/** Ostacoli del rifugio aggiunti dopo lo scenario: banco dell'officina e basamento della Torre. */
+const HOME_COL = [
+  { x: BENCH.x - 1.1, z: BENCH.z - 2.3, r: 0.75 }, { x: BENCH.x, z: BENCH.z - 2.3, r: 0.75 }, { x: BENCH.x + 1.1, z: BENCH.z - 2.3, r: 0.75 },
+  { x: -7.5, z: -3, r: 3.4 },
+];
 let towerFloors = -1;
 /** Isola ecologica aperta più vicina. */
 function nearestStation() {
@@ -1415,6 +1427,14 @@ function updatePlayer(dt: number) {
     }
   });
   [nx, nz] = collide(nx, nz, 0.7); // case, muri, palazzi dello scenario (worlds.ts)
+  if (Math.abs(nx) < 30 && Math.abs(nz) < 30)
+    for (const c of HOME_COL) {
+      const dx = nx - c.x, dz = nz - c.z, d = Math.hypot(dx, dz), m = c.r + 0.7;
+      if (d < m && d > 1e-4) {
+        nx = c.x + (dx / d) * m;
+        nz = c.z + (dz / d) * m;
+      }
+    }
   P.x = nx;
   P.z = nz;
   P.speed = Math.hypot(P.vx, P.vz);
@@ -1603,7 +1623,7 @@ function updateCamera(dt: number) {
   // con la portata fino al Dysan, poi come prima. small: 0 Bocchetta … 1 da portata 2,6 m in su
   const small = THREE.MathUtils.smoothstep(g.radius, 0.8, 2.6);
   const base = THREE.MathUtils.lerp(2.9, (toolModel?.mount === 'ride' ? 9 : 5.5) + g.radius * 0.7, small);
-  const dist = base * zoom * (1 + cam.lift * 6) * (1 + camAim.back); // camAim: inquadra il boss (src/events.ts)
+  const dist = THREE.MathUtils.lerp(base * zoom * (1 + cam.lift * 6) * (1 + camAim.back), 6.2, benchK); // camAim: inquadra il boss (src/events.ts); benchK: officina
   // senza toccare la camera per un po', si rimette dietro a Bidino quando cammina
   if (now - cam.dragAt > 1.5 && P.speed > 1 && !(mouseSuck || keySuck)) {
     const behind = P.h + Math.PI;
@@ -1611,8 +1631,17 @@ function updateCamera(dt: number) {
     d = Math.atan2(Math.sin(d), Math.cos(d));
     cam.yaw += d * Math.min(1, dt * 0.8);
   }
-  const pitch = Math.max(0.06, cam.pitch - 0.14 * (1 - small) + cam.lift * (1.2 - cam.pitch) - camAim.tilt);
+  const pitch = THREE.MathUtils.lerp(Math.max(0.06, cam.pitch - 0.14 * (1 - small) + cam.lift * (1.2 - cam.pitch) - camAim.tilt), 0.2, benchK);
   cam.target.lerp(_v.set(P.x, groundY(P.x, P.z) + THREE.MathUtils.lerp(0.55, 1.1 + g.radius * 0.08, small), P.z), Math.min(1, dt * 10));
+  // all'officina: la camera si mette davanti al banco e lo tiene a sinistra, libero dal pannello (su telefono al centro)
+  benchK += ((atBench ? 1 : 0) - benchK) * Math.min(1, dt * 4);
+  if (benchK > 0.001) {
+    cam.target.lerp(_v.set(BENCH.x + (innerWidth > 760 ? 2.3 : 0), groundY(BENCH.x, BENCH.z) + 1.5, BENCH.z - 1.2), benchK * Math.min(1, dt * 6));
+    let dy = -0.2 - cam.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    cam.yaw += dy * benchK * Math.min(1, dt * 5);
+    cam.dragAt = now;
+  }
   const cp = Math.cos(pitch);
   camera.position.set(cam.target.x + Math.sin(cam.yaw) * cp * dist, cam.target.y + Math.sin(pitch) * dist, cam.target.z + Math.cos(cam.yaw) * cp * dist);
   const gy = groundY(camera.position.x, camera.position.z) + 0.6;
@@ -1870,6 +1899,26 @@ function hud() {
   $('shopBtn').classList.toggle('dot', affordable());
   $('shopBtnM').classList.toggle('dot', affordable());
   if (!$('shop').hidden) renderShop(false);
+}
+function updateBench() {
+  const d = Math.hypot(P.x - BENCH.x, P.z - BENCH.z), alert = affordable();
+  if (d < 60) {
+    const next = TOOLS.find((t) => !s.tools.includes(t.id));
+    const line = alert ? 'NUOVO DISPONIBILE: SALI' : next ? `PROSSIMO ${next.name.toUpperCase()} ${fmtKg(next.cost)}` : 'TUTTO COMPRATO';
+    bench.update(now, fmtKg(s.kg), line, alert, Math.max(0, Math.min(1, 1 - (d - BENCH_PAD) / 4)));
+  }
+  if (d < BENCH_PAD - 0.3) {
+    if (!benchIn && $('shop').hidden && !auto.st && !bot.on) {
+      benchIn = true;
+      atBench = true;
+      openShop();
+      sfx.tab();
+      buzz(20, 0);
+    }
+  } else if (d > BENCH_PAD + 0.6) benchIn = false;
+  if (atBench && $('shop').hidden) atBench = false;
+  $('shop').classList.toggle('at-bench', atBench);
+  $('shopTitle').textContent = atBench ? 'Officina' : 'Shop';
 }
 function affordable() {
   const nextTool = TOOLS.find((t) => !s.tools.includes(t.id));
@@ -2463,6 +2512,7 @@ function frame(t: number) {
     setDrive(frenzy > 0 ? 1 : Math.min(0.85, combo / 70), dt);
     mark('pre');
     updatePlayer(dt);
+    updateBench();
     if (!coop) surprise.update(dt); // eventi a sorpresa e boss (non in multiplayer)
     mark('player');
     updateRobots(dt);

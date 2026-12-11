@@ -185,6 +185,10 @@
 
       /* officina: un terminale. Schermo scuro con righe di scansione, testo ambra, schede squadrate */
       .shop { position: fixed; z-index: 9; inset: 0; background: #0d0a07b0; -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); display: grid; place-items: center; padding: calc(12px + env(safe-area-inset-top, 0px)) var(--side-r) calc(12px + env(safe-area-inset-bottom, 0px)) var(--side); }
+      /* all'officina del rifugio: il pannello va a destra, il banco resta visibile a sinistra */
+      .shop.at-bench { background: linear-gradient(90deg, #0d0a0700 0 35%, #0d0a07c0 60%); -webkit-backdrop-filter: none; backdrop-filter: none; place-items: center end; }
+      .shop.at-bench .panel { width: min(620px, 58vw); }
+      @media (max-width: 760px) { .shop.at-bench { background: #0d0a07b0; place-items: center; } .shop.at-bench .panel { width: 100%; } }
       .panel { position: relative; width: min(760px, 100%); max-height: min(88vh, 760px); height: 100%; background: #14110d; border: 1px solid var(--edge); border-radius: 4px; box-shadow: 0 0 0 6px #0d0b08, 0 0 0 7px var(--line), 0 30px 80px #000c; display: grid; grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; }
       .panel::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, #0000 0 2px, #00000026 2px 3px), radial-gradient(ellipse at center, #0000 60%, #0007); }
       .phead { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 8px 18px; gap: 10px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(135deg, #f2b13c18 0 10px, #0000 10px 20px); }
@@ -432,7 +436,7 @@
 
     <div class="shop" id="shop" hidden>
       <div class="panel" role="dialog" aria-label="Shop">
-        <div class="phead"><h2>Shop</h2><div class="cash" id="shopCash">0</div><button class="icon-btn" id="shopClose">Chiudi</button></div>
+        <div class="phead"><h2 id="shopTitle">Shop</h2><div class="cash" id="shopCash">0</div><button class="icon-btn" id="shopClose">Chiudi</button></div>
         <div class="tabs" id="tabs"></div>
         <div class="pane" id="pane"></div>
       </div>
