@@ -17,7 +17,7 @@ import { createSmog } from './smog';
 import { createBackdrop, createGrade, createMotes } from './atmosphere';
 import { createSparks, piecesFor, splitGeometry } from './breakup';
 import { createStacks, createTower } from './tower';
-import { BENCH_PAD, buildWorkshop } from './workshop';
+import { BENCH_PAD, buildWorkshop, updateWorkshops } from './workshop';
 import { createAbilities, MAGNET, SHOCK_MAX, shockRadius, type AbilityId } from './abilities';
 import { createNature } from './nature';
 import { trashGeometry, trashMaterial } from './models/trash';
@@ -189,17 +189,50 @@ scene.add(stacks.root);
 let stacksFor: G.State | null = null;
 const tower = createTower(-7.5, -3, groundY(-7.5, -3));
 scene.add(tower.group);
-// officina del rifugio (src/workshop.ts): sali sulla pedana e si apre lo shop, la camera guarda il banco
-const BENCH = { x: -5, z: 4.5 };
-const bench = buildWorkshop();
-bench.group.position.set(BENCH.x, groundY(BENCH.x, BENCH.z), BENCH.z);
-scene.add(bench.group);
-let benchIn = false, atBench = false, benchK = 0;
-/** Ostacoli del rifugio aggiunti dopo lo scenario: banco dell'officina e basamento della Torre. */
-const HOME_COL = [
-  { x: BENCH.x - 1.1, z: BENCH.z - 2.3, r: 0.75 }, { x: BENCH.x, z: BENCH.z - 2.3, r: 0.75 }, { x: BENCH.x + 1.1, z: BENCH.z - 2.3, r: 0.75 },
-  { x: -7.5, z: -3, r: 3.4 },
-];
+// officine (src/workshop.ts): una al rifugio e una accanto a ogni isola ecologica. Si compra solo lì: sali sulla
+// pedana e si apre lo shop, la camera guarda il banco
+type Bench = { x: number; z: number; yaw: number; w: ReturnType<typeof buildWorkshop>; i: number };
+const benches: Bench[] = [];
+/** Ostacoli aggiunti dopo lo scenario: banchi delle officine e basamento della Torre. */
+const HOME_COL: { x: number; z: number; r: number }[] = [{ x: -7.5, z: -3, r: 3.4 }];
+/** Da coordinate locali (lx, lz) di un oggetto ruotato di yaw in (x, z) al mondo. */
+const rotXZ = (x: number, z: number, yaw: number, lx: number, lz: number): [number, number] => [x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z - lx * Math.sin(yaw) + lz * Math.cos(yaw)];
+function addBench(x: number, z: number, yaw: number, parent: THREE.Object3D | null, local?: [number, number]) {
+  const w = buildWorkshop();
+  if (parent && local) {
+    w.group.position.set(local[0], groundY(x, z) - parent.position.y, local[1]); // figlia dell'isola: sparisce da lontano con lei
+    parent.add(w.group);
+  } else {
+    w.group.position.set(x, groundY(x, z), z);
+    w.group.rotation.y = yaw;
+    scene.add(w.group);
+  }
+  for (const dx of [-1.1, 0, 1.1]) {
+    const [cx, cz] = rotXZ(x, z, yaw, dx, -2.3);
+    HOME_COL.push({ x: cx, z: cz, r: 0.75 });
+  }
+  benches.push({ x, z, yaw, w, i: benches.length });
+}
+addBench(-5, 4.5, 0, null);
+for (const st of stations) {
+  if (!st.i) continue;
+  const yaw = st.group.rotation.y, L: [number, number] = [-7.6, 1.2];
+  const [x, z] = rotXZ(st.x, st.z, yaw, L[0], L[1]);
+  addBench(x, z, yaw, st.group, L);
+}
+let benchIn = false, atBench: Bench | null = null, benchK = 0, benchAlert = false, benchArrowUntil = 0;
+const benchCam = { x: 0, z: 0, yaw: 0 };
+function nearestBench() {
+  let best = benches[0], bd = 1e9;
+  for (const b of benches) {
+    const d = Math.hypot(b.x - P.x, b.z - P.z);
+    if (d < bd) {
+      bd = d;
+      best = b;
+    }
+  }
+  return { b: best, d: bd };
+}
 let towerFloors = -1;
 /** Isola ecologica aperta più vicina. */
 function nearestStation() {
@@ -335,7 +368,8 @@ addEventListener('keydown', (e) => {
   if (daily.active) return void (k === 'm' && muteBtn()); // nella Sfida del giorno niente shop né Autista
   if (k === 'b' || k === 'tab') {
     e.preventDefault();
-    toggleShop();
+    if ($('shop').hidden) toast('Si compra in officina: al rifugio e accanto a ogni isola ecologica.');
+    else closeShop();
   }
   if (k === 'escape') closeShop();
   if (k === 'e' && !e.repeat) autoUnload(true);
@@ -421,11 +455,9 @@ if (hasPad) {
     padSuck = !padSuck;
     sb.setAttribute('aria-pressed', String(padSuck));
   });
-  $('shopBtnM').addEventListener('click', () => toggleShop());
   $('goBtnM').addEventListener('click', () => autoUnload(true));
   resize();
 }
-$('shopBtn').addEventListener('click', () => toggleShop());
 const sucking = () => (hasPad ? padSuck : mouseSuck || keySuck) || bot.on;
 // abilità attive (src/abilities.ts): bottoni nel dock e nella barra del telefono, effetti qui sotto
 const abil = createAbilities({ scene, dock: $('dock'), padMid: document.querySelector('#pad .mid') as HTMLElement, use: useAbility });
@@ -1427,14 +1459,14 @@ function updatePlayer(dt: number) {
     }
   });
   [nx, nz] = collide(nx, nz, 0.7); // case, muri, palazzi dello scenario (worlds.ts)
-  if (Math.abs(nx) < 30 && Math.abs(nz) < 30)
-    for (const c of HOME_COL) {
-      const dx = nx - c.x, dz = nz - c.z, d = Math.hypot(dx, dz), m = c.r + 0.7;
-      if (d < m && d > 1e-4) {
-        nx = c.x + (dx / d) * m;
-        nz = c.z + (dz / d) * m;
-      }
+  for (const c of HOME_COL) {
+    if (Math.abs(nx - c.x) > 5 || Math.abs(nz - c.z) > 5) continue;
+    const dx = nx - c.x, dz = nz - c.z, d = Math.hypot(dx, dz), m = c.r + 0.7;
+    if (d < m && d > 1e-4) {
+      nx = c.x + (dx / d) * m;
+      nz = c.z + (dz / d) * m;
     }
+  }
   P.x = nx;
   P.z = nz;
   P.speed = Math.hypot(P.vx, P.vz);
@@ -1521,7 +1553,7 @@ function updatePlayer(dt: number) {
     const seen = (localStorage.getItem(ABIL_SEEN) || '').split(',');
     if (seen.includes(a.id)) continue;
     localStorage.setItem(ABIL_SEEN, [...seen.filter(Boolean), a.id].join(','));
-    banner(`Nuova abilità: ${a.name}`, `${a.desc} ${hasPad ? 'Bottone sotto lo Shop.' : `Tasto ${a.key}.`}`);
+    banner(`Nuova abilità: ${a.name}`, `${a.desc} ${hasPad ? 'Bottone nella barra in basso.' : `Tasto ${a.key}.`}`);
   }
   toolModel?.anim(now, dt, { speed: P.speed, sucking: on, power: Math.min(1, flowLoad.v + toolKick) });
 }
@@ -1573,12 +1605,22 @@ function updateBin(dt: number, cap: number) {
     }
   } else courierT = 0;
   // freccia: quando il cestino è quasi pieno (o pieno di roba e fermo lontano)
-  const show = s.bin >= cap * 0.85 && !at && !(G.hasPerk(s, 'corriere'));
+  let show = s.bin >= cap * 0.85 && !at && !(G.hasPerk(s, 'corriere'));
+  let tx = st.x, tz = st.z;
+  // appena c'è qualcosa da comprare la freccia indica l'officina più vicina (per 10 s, poi restano i fari)
+  if (!show && benchAlert && now < benchArrowUntil && $('shop').hidden) {
+    const nb = nearestBench();
+    if (nb.d > BENCH_PAD + 1) {
+      show = true;
+      tx = nb.b.x;
+      tz = nb.b.z;
+    }
+  }
   arrow.visible = show;
   if (show) {
     const gy = groundY(P.x, P.z);
     arrow.position.set(P.x, gy + 2.4 + (toolModel?.mount === 'ride' ? 2 : 0) + Math.sin(now * 4) * 0.15, P.z);
-    arrow.rotation.y = Math.atan2(st.x - P.x, st.z - P.z);
+    arrow.rotation.y = Math.atan2(tx - P.x, tz - P.z);
     arrow.scale.setScalar(1 + G.gear(s).radius * 0.05);
   }
   for (const x of stations) {
@@ -1636,8 +1678,8 @@ function updateCamera(dt: number) {
   // all'officina: la camera si mette davanti al banco e lo tiene a sinistra, libero dal pannello (su telefono al centro)
   benchK += ((atBench ? 1 : 0) - benchK) * Math.min(1, dt * 4);
   if (benchK > 0.001) {
-    cam.target.lerp(_v.set(BENCH.x + (innerWidth > 760 ? 2.3 : 0), groundY(BENCH.x, BENCH.z) + 1.5, BENCH.z - 1.2), benchK * Math.min(1, dt * 6));
-    let dy = -0.2 - cam.yaw;
+    cam.target.lerp(_v.set(benchCam.x, groundY(benchCam.x, benchCam.z) + 1.5, benchCam.z), benchK * Math.min(1, dt * 6));
+    let dy = benchCam.yaw - cam.yaw;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     cam.yaw += dy * benchK * Math.min(1, dt * 5);
     cam.dragAt = now;
@@ -1896,29 +1938,35 @@ function hud() {
   $('goBtnM').textContent = auto.st ? 'Stop' : 'Scarica';
   const ar = G.autoRate(s, field);
   $('rate').textContent = ar > 0 ? `robot +${fmtKg(ar)}/s` : '';
-  $('shopBtn').classList.toggle('dot', affordable());
-  $('shopBtnM').classList.toggle('dot', affordable());
   if (!$('shop').hidden) renderShop(false);
 }
 function updateBench() {
-  const d = Math.hypot(P.x - BENCH.x, P.z - BENCH.z), alert = affordable();
-  if (d < 60) {
-    const next = TOOLS.find((t) => !s.tools.includes(t.id));
-    const line = alert ? 'NUOVO DISPONIBILE: SALI' : next ? `PROSSIMO ${next.name.toUpperCase()} ${fmtKg(next.cost)}` : 'TUTTO COMPRATO';
-    bench.update(now, fmtKg(s.kg), line, alert, Math.max(0, Math.min(1, 1 - (d - BENCH_PAD) / 4)));
+  const { b, d } = nearestBench(), alert = affordable();
+  if (alert && !benchAlert && started && s.tut >= G.TUT_DONE) {
+    toast('Puoi comprare qualcosa: vai in officina (al rifugio o accanto alle isole ecologiche).');
+    benchArrowUntil = now + 10;
+  }
+  benchAlert = alert;
+  const next = TOOLS.find((t) => !s.tools.includes(t.id));
+  updateWorkshops(now, fmtKg(s.kg), alert ? 'NUOVO DISPONIBILE: SALI' : next ? `PROSSIMO ${next.name.toUpperCase()} ${fmtKg(next.cost)}` : 'TUTTO COMPRATO', alert);
+  for (const x of benches) {
+    const md = Math.abs(x.x - P.x) + Math.abs(x.z - P.z);
+    x.w.group.visible = md < 150; // 54 banchi da ~45 mesh: da lontano resta il faro dell'isola
+    if (md < 40) x.w.near(x === b ? Math.max(0, Math.min(1, 1 - (d - BENCH_PAD) / 4)) : 0, now, alert);
   }
   if (d < BENCH_PAD - 0.3) {
     if (!benchIn && $('shop').hidden && !auto.st && !bot.on) {
       benchIn = true;
-      atBench = true;
+      atBench = b;
+      const [cx, cz] = rotXZ(b.x, b.z, b.yaw, innerWidth > 760 ? 2.3 : 0, -1.2);
+      Object.assign(benchCam, { x: cx, z: cz, yaw: b.yaw - 0.2 });
       openShop();
       sfx.tab();
       buzz(20, 0);
     }
   } else if (d > BENCH_PAD + 0.6) benchIn = false;
-  if (atBench && $('shop').hidden) atBench = false;
-  $('shop').classList.toggle('at-bench', atBench);
-  $('shopTitle').textContent = atBench ? 'Officina' : 'Shop';
+  if (atBench && $('shop').hidden) atBench = null;
+  $('shop').classList.toggle('at-bench', !!atBench);
 }
 function affordable() {
   const nextTool = TOOLS.find((t) => !s.tools.includes(t.id));
@@ -1930,11 +1978,8 @@ function affordable() {
 // ---------- shop ----------
 type Tab = 'attrezzi' | 'potenzia' | 'robot' | 'bonus' | 'personaggi' | 'stile' | 'album' | 'trofei' | 'mappa';
 let tab: Tab = 'attrezzi';
+const TAB_GROUPS: [string, Tab[]][] = [['Compra', ['attrezzi', 'potenzia', 'robot', 'bonus', 'personaggi', 'stile']], ['Diario', ['album', 'trofei', 'mappa']]];
 const TABS: [Tab, string][] = [['attrezzi', 'Attrezzi'], ['potenzia', 'Potenzia'], ['robot', 'Robot'], ['bonus', 'Bonus'], ['personaggi', 'Personaggi'], ['stile', 'Stile'], ['album', 'Album'], ['trofei', 'Trofei'], ['mappa', 'Mappa']];
-function toggleShop() {
-  if ($('shop').hidden) openShop();
-  else closeShop();
-}
 function openShop() {
   $('shop').hidden = false;
   mouseSuck = keySuck = false;
@@ -1959,16 +2004,26 @@ function renderShop(force: boolean) {
   paneSig = sig;
   const tabs = $('tabs');
   tabs.innerHTML = '';
-  for (const [id, label] of TABS) {
-    const b = document.createElement('button');
-    b.className = 'tab' + (tab === id ? ' on' : '');
-    b.textContent = label;
-    b.onclick = () => {
-      tab = id;
-      sfx.tab();
-      renderShop(true);
-    };
-    tabs.appendChild(b);
+  // due righe senza scorrimento: quello che si compra e il diario (album, trofei, mappa e mondi)
+  for (const [gname, ids] of TAB_GROUPS) {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'tabrow';
+    const lab = document.createElement('span');
+    lab.className = 'tg';
+    lab.textContent = gname;
+    rowEl.appendChild(lab);
+    for (const id of ids) {
+      const b = document.createElement('button');
+      b.className = 'tab' + (tab === id ? ' on' : '');
+      b.textContent = TABS.find((t) => t[0] === id)![1];
+      b.onclick = () => {
+        tab = id;
+        sfx.tab();
+        renderShop(true);
+      };
+      rowEl.appendChild(b);
+    }
+    tabs.appendChild(rowEl);
   }
   const pane = $('pane');
   pane.innerHTML = '';
@@ -2322,6 +2377,10 @@ const tut = createTutorial({
     const { st } = nearestStation();
     return { x: st.x, z: st.z, y: groundY(st.x, st.z) };
   },
+  bench: () => {
+    const { b } = nearestBench();
+    return { x: b.x, z: b.z, y: groundY(b.x, b.z) };
+  },
   toScreen: (x, y, z) => {
     const v = _v.set(x, y, z).project(camera), r = canvas.getBoundingClientRect();
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, behind: v.z > 1 };
@@ -2394,7 +2453,7 @@ let worldOffered = false; // una volta per sessione (poi resta il bottone nella 
 function checkWorld() {
   if (coop || worldOffered || field.cleanedKg() < field.total0 * PRESTIGE_AT) return;
   worldOffered = true;
-  modal({ eyebrow: 'Mondo pulito!', title: 'Nuovo mondo', big: worldName(s.world + 1), text: 'Hai pulito questo mondo. Nello shop, scheda Mappa, puoi partire per un mondo nuovo: si riparte da zero, ma crediti e robot valgono di più per sempre.', ok: 'Vedi i mondi', then: () => ((tab = 'mappa'), openShop()) });
+  modal({ eyebrow: 'Mondo pulito!', title: 'Nuovo mondo', big: worldName(s.world + 1), text: 'Hai pulito questo mondo. In officina, scheda Mappa, puoi partire per un mondo nuovo: si riparte da zero, ma crediti e robot valgono di più per sempre.', ok: 'Ok', then: () => (tab = 'mappa') });
 }
 async function travel() {
   if (traveling) return;
@@ -2892,5 +2951,5 @@ void boot();
 
 // per i test headless
 (window as any).tm = {
-  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
+  get s() { return s; }, get coop() { return coop; }, frags, sparks, stacks, tower, abil, benches, daily, dn, ba, share, field, P, G, cam, save, flyers, robos: () => robos, scene, renderer, bloom, sun, view, nature, terrain, THREE, makeRobot, makeTool, makeBidino, optimizeModel, exercise, tut, surprise,
 };

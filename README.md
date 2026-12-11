@@ -12,10 +12,12 @@ Fiot Pando, Container Marsk, Vespina Piaggiola, Trattore Lambroghino, Autobus Iv
   verde e freccia sopra Bidino). Solo allo scarico i kg diventano crediti. Bonus "Drone corriere": svuota da solo.
   Bonus "Autista" (2,5 t): tasto E, tocco sul cestino o bottone Scarica sul telefono, Bidino guida da solo (×1,5)
   all'isola più vicina e scarica; muoversi a mano lo interrompe.
-- Officina (`src/workshop.ts`): al rifugio, a sinistra della casetta, banco con terminale a tubo catodico (crediti e
-  prossimo acquisto), pannello degli attrezzi e pedana gialla. Bidino sale sulla pedana e lo shop si apre come
-  "Officina": pannello a destra, camera sul banco. Quando c'è qualcosa da comprare il faro sopra il banco lampeggia.
-  Lo shop col tasto B resta. Banco e basamento della Torre hanno il loro ingombro (HOME_COL in main).
+- Officine (`src/workshop.ts`): si compra solo lì, niente bottone Shop né tasto B (dice dove andare). Una al rifugio,
+  a sinistra della casetta, e una accanto a ogni isola ecologica (54 in tutto, disegnate solo entro ~150 m). Banco con
+  terminale a tubo catodico (crediti e prossimo acquisto, uno schermo condiviso), pannello degli attrezzi e pedana
+  gialla: Bidino ci sale e si apre il menu "Officina" (su computer a destra, camera sul banco). Quando c'è qualcosa
+  da comprare: avviso, freccia sopra Bidino verso l'officina più vicina per 10 s, fari dei banchi che lampeggiano.
+  Il menu ha due righe di schede senza scorrimento (Compra / Diario). Banchi e basamento della Torre hanno ingombro.
 - Abilità (`src/abilities.ts`): Magnete (Q, da forza 1): 5 s di risucchio tutto attorno a Bidino, raggio ×2,4,
   flusso ×3, senza tenere premuto; ricarica 28 s. Onda d'urto (F, da forza 3): strappa in un colpo fino a 70 pezzi nel
   raggio (2,6× l'attrezzo), anche di un livello sopra, finché ci stanno nel cestino; ricarica 40 s. Sul telefono due

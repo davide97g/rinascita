@@ -1,11 +1,68 @@
-// L'officina del rifugio: il negozio diventa un posto nel mondo. Banco da lavoro con terminale a tubo catodico,
-// pannello degli attrezzi, braccio-lampada e una pedana gialla: Bidino ci sale sopra e l'officina si apre.
-// Lo schermo mostra i crediti e lampeggia quando c'è qualcosa da comprare; allora si accende anche il faro
-// sopra il banco, visibile da lontano (così si torna al rifugio). Lo Shop col tasto B resta per comodità.
+// Le officine: il negozio è un posto nel mondo, non un menu. Una al rifugio e una accanto a ogni isola ecologica.
+// Banco da lavoro con terminale a tubo catodico, pannello degli attrezzi, braccio-lampada e una pedana gialla:
+// Bidino ci sale sopra e l'officina si apre. Si compra solo lì. Lo schermo (uno solo, condiviso da tutti i banchi)
+// mostra i crediti e lampeggia quando c'è qualcosa da comprare; allora si accendono anche i fari sopra i banchi.
 import * as THREE from 'three';
 import { PI, box, cyl, glow, group, mat, mesh, metal, rbox, sphere } from './models/kit';
 
 export const BENCH_PAD = 1.7; // raggio della pedana
+
+let S: { screenMat: THREE.MeshBasicMaterial; beaconMat: THREE.MeshBasicMaterial; haloMat: THREE.SpriteMaterial; sc: HTMLCanvasElement; tex: THREE.CanvasTexture } | null = null;
+const halos: THREE.Sprite[] = [];
+function shared() {
+  if (S) return S;
+  const sc = document.createElement('canvas');
+  sc.width = 256;
+  sc.height = 192;
+  const tex = new THREE.CanvasTexture(sc);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const haloC = document.createElement('canvas');
+  haloC.width = haloC.height = 64;
+  const hx = haloC.getContext('2d')!;
+  const gr = hx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, '#fff2d0');
+  gr.addColorStop(0.3, '#ffb84088');
+  gr.addColorStop(1, '#ff900000');
+  hx.fillStyle = gr;
+  hx.fillRect(0, 0, 64, 64);
+  S = {
+    sc, tex,
+    screenMat: new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.6, 1.6, 1.6) }),
+    beaconMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.18, 0.08) }),
+    haloMat: new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(haloC), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }),
+  };
+  return S;
+}
+let sig = '';
+/** Una volta a frame per tutte le officine: schermo (crediti, riga), fari quando c'è da comprare. */
+export function updateWorkshops(t: number, credits: string, line: string, alert: boolean) {
+  const { sc, tex, beaconMat, haloMat } = shared();
+  const blink = Math.floor(t * 2) % 2;
+  const k = credits + '|' + line + '|' + alert + '|' + blink;
+  if (k !== sig) {
+    sig = k;
+    const x = sc.getContext('2d')!;
+    x.fillStyle = '#0f0d08';
+    x.fillRect(0, 0, 256, 192);
+    x.fillStyle = '#f2b13c';
+    x.font = '700 18px "JetBrains Mono", monospace';
+    x.fillText('> OFFICINA', 14, 28);
+    x.font = '900 52px "Big Shoulders Display", "Arial Narrow", sans-serif';
+    x.fillText(credits, 14, 92, 228);
+    x.font = '700 15px "JetBrains Mono", monospace';
+    x.fillStyle = alert && blink ? '#fff1c8' : '#c9902e';
+    x.fillText(line, 14, 134, 228);
+    x.fillStyle = '#f2b13c';
+    if (blink) x.fillRect(14, 150, 12, 18);
+    x.fillStyle = '#00000055';
+    for (let y = 0; y < 192; y += 3) x.fillRect(0, y, 256, 1);
+    tex.needsUpdate = true;
+  }
+  const pulse = 0.5 + Math.sin(t * 5) * 0.5;
+  beaconMat.color.setRGB(alert ? 3 * (0.4 + pulse * 0.6) : 0.25, alert ? 1.8 * (0.4 + pulse * 0.6) : 0.18, alert ? 0.5 : 0.08);
+  haloMat.opacity = alert ? 0.4 + pulse * 0.5 : 0;
+  for (const h of halos) h.scale.setScalar(3 + pulse * 2);
+}
 
 export function buildWorkshop() {
   const g = group();
@@ -59,12 +116,7 @@ export function buildWorkshop() {
   const crt = group([], { p: [0, 1.08, -0.05] });
   crt.add(mesh(rbox(1.05, 0.85, 0.8, 0.08), mat(0xd8cfb8, { rough: 0.6 }), { p: [0, 0.45, -0.05] }));
   crt.add(mesh(box(0.86, 0.66, 0.02), dark, { p: [0, 0.47, 0.36] }));
-  const sc = document.createElement('canvas');
-  sc.width = 256;
-  sc.height = 192;
-  const screenTex = new THREE.CanvasTexture(sc);
-  screenTex.colorSpace = THREE.SRGBColorSpace;
-  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, color: new THREE.Color(1.6, 1.6, 1.6) });
+  const { screenMat, beaconMat, haloMat } = shared();
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.6), screenMat);
   screen.position.set(0, 0.47, 0.375);
   crt.add(screen);
@@ -101,20 +153,10 @@ export function buildWorkshop() {
   sign.rotation.x = 0.12;
   bench.add(sign);
   // faro: si accende quando c'è qualcosa da comprare
-  const beaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.18, 0.08) });
   const beacon = new THREE.Mesh(sphere(0.16, 12, 8), beaconMat);
   beacon.position.set(1.6, 3.3, 0.2);
   bench.add(beacon, mesh(cyl(0.1, 0.12, 0.12, 10), dark, { p: [1.6, 3.15, 0.2] }));
-  const haloC = document.createElement('canvas');
-  haloC.width = haloC.height = 64;
-  const hx = haloC.getContext('2d')!;
-  const gr = hx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, '#fff2d0');
-  gr.addColorStop(0.3, '#ffb84088');
-  gr.addColorStop(1, '#ff900000');
-  hx.fillStyle = gr;
-  hx.fillRect(0, 0, 64, 64);
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(haloC), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }));
+  const halo = new THREE.Sprite(haloMat);
   halo.position.copy(beacon.position);
   halo.scale.setScalar(4);
   bench.add(halo);
@@ -124,41 +166,13 @@ export function buildWorkshop() {
     if (m.isMesh && m !== rim && m !== padGlow && m !== screen) m.castShadow = true;
   });
 
-  let sig = '', blink = 0;
-  function draw(credits: string, line: string, alert: boolean, on: boolean) {
-    const x = sc.getContext('2d')!;
-    x.fillStyle = '#0f0d08';
-    x.fillRect(0, 0, 256, 192);
-    x.fillStyle = '#f2b13c';
-    x.font = '700 18px "JetBrains Mono", monospace';
-    x.fillText('> OFFICINA RIFUGIO', 14, 28);
-    x.font = '900 52px "Big Shoulders Display", "Arial Narrow", sans-serif';
-    x.fillText(credits, 14, 92, 228);
-    x.font = '700 15px "JetBrains Mono", monospace';
-    x.fillStyle = alert && on ? '#fff1c8' : '#c9902e';
-    x.fillText(line, 14, 134, 228);
-    x.fillStyle = '#f2b13c';
-    if (on) x.fillRect(14, 150, 12, 18); // cursore
-    // righe di scansione
-    x.fillStyle = '#00000055';
-    for (let y = 0; y < 192; y += 3) x.fillRect(0, y, 256, 1);
-    screenTex.needsUpdate = true;
-  }
+  halos.push(halo);
   return {
     group: g,
-    /** Ogni frame: crediti e riga del terminale, se c'è da comprare, se Bidino è vicino (la pedana si accende). */
-    update(t: number, credits: string, line: string, alert: boolean, near: number) {
-      blink = Math.floor(t * 2) % 2;
-      const k = credits + '|' + line + '|' + alert + '|' + blink;
-      if (k !== sig) {
-        sig = k;
-        draw(credits, line, alert, !!blink);
-      }
+    /** Quanto Bidino è vicino (0..1): la pedana si accende. */
+    near(k: number, t: number, alert: boolean) {
       const pulse = 0.5 + Math.sin(t * 5) * 0.5;
-      beaconMat.color.setRGB(alert ? 3 * (0.4 + pulse * 0.6) : 0.25, alert ? 1.8 * (0.4 + pulse * 0.6) : 0.18, alert ? 0.5 : 0.08);
-      halo.material.opacity = alert ? 0.4 + pulse * 0.5 : 0;
-      halo.scale.setScalar(3 + pulse * 2);
-      (padGlow.material as THREE.MeshBasicMaterial).opacity = near * (0.35 + pulse * 0.35) + (alert ? 0.15 : 0);
+      (padGlow.material as THREE.MeshBasicMaterial).opacity = k * (0.35 + pulse * 0.35) + (alert ? 0.15 : 0);
     },
     /** Punto da guardare quando l'officina è aperta (lo schermo), in coordinate del gruppo. */
     focus: new THREE.Vector3(0, 1.6, -2.3),

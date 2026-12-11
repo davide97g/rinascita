@@ -44,10 +44,10 @@ export function createAbilities(opts: { scene: THREE.Scene; dock: HTMLElement; p
   document.head.appendChild(style);
   const wrap = document.createElement('div');
   wrap.className = 'abils';
-  opts.dock.insertBefore(wrap, opts.dock.lastElementChild); // fra la scheda dell'attrezzo e lo Shop
+  opts.dock.appendChild(wrap); // accanto alla scheda dell'attrezzo
   const wrapM = document.createElement('div');
   wrapM.className = 'abils-m';
-  opts.padMid.insertBefore(wrapM, opts.padMid.children[1] || null); // sotto Shop
+  opts.padMid.insertBefore(wrapM, opts.padMid.firstChild); // al centro della barra, sopra Scarica
   const st = new Map<AbilityId, { until: number; ready: number; unlocked: boolean; els: HTMLButtonElement[] }>();
   for (const a of ABILITIES) {
     const els = [wrap, wrapM].map((w, mob) => {

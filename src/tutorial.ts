@@ -1,5 +1,5 @@
 // Tutorial dell'apertura: pochi passi in una scheda in basso, con una freccia che indica dove guardare
-// (il bottone ASPIRA, l'isola ecologica, lo Shop, la Pinza). Il passo sta nel salvataggio (State.tut);
+// (il bottone ASPIRA, l'isola ecologica, l'officina, la Pinza). Il passo sta nel salvataggio (State.tut);
 // si può saltare. Nessuna dipendenza da three: main.ts passa i getter e la proiezione a schermo.
 import { TOOLS, TRASH } from './data';
 import { TUT_DONE, gear, type State } from './game';
@@ -11,6 +11,8 @@ export type TutHost = {
   shopOpen: () => boolean;
   /** Isola ecologica aperta più vicina (dove scaricare). */
   station: () => { x: number; z: number; y: number };
+  /** Officina più vicina (dove si compra). */
+  bench: () => { x: number; z: number; y: number };
   /** Punto del mondo a schermo (px); behind = dietro la camera. */
   toScreen: (x: number, y: number, z: number) => { x: number; y: number; behind: boolean };
   save: () => void;
@@ -204,8 +206,9 @@ export function createTutorial(h: TutHost) {
           break;
         }
         if (!shop) {
-          setCard(step, `Hai ${fmtKg(s.kg)} di crediti: apri lo Shop e compra la ${pinza.name}.`, null);
-          pointEl(document.getElementById(h.hasPad ? 'shopBtnM' : 'shopBtn'), 'Shop');
+          setCard(step, `Hai ${fmtKg(s.kg)} di crediti: vai in officina (sali sulla pedana gialla) e compra la ${pinza.name}.`, null);
+          const b = h.bench();
+          pointWorld(b.x, b.y + 3, b.z, 'Officina');
           break;
         }
         card!.hidden = true;

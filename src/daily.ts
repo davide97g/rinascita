@@ -1166,9 +1166,9 @@ body.daily .card-pop, body.daily .away, body.daily #shopBtnM, body.daily #goBtnM
 .dly-nick { display: grid; gap: 4px; font-weight: 900; font-size: 12.5px; }
 .dly-nick div { display: flex; gap: 6px; justify-content: center; }
 .dly-nick input { font: 800 15px var(--body); border: 3px solid var(--line); border-radius: 10px; padding: 5px 10px; width: 170px; -webkit-user-select: text; user-select: text; }
-.dly-shop { display: grid; justify-items: center; line-height: 1.1; background: var(--green); color: #fff; padding: 3px 10px; min-width: 0; }
+.dly-shop { display: grid; justify-items: center; line-height: 1.15; background: var(--green); color: #10200a; border-color: #c4f0a8; padding: 4px 12px; min-width: 0; }
 .dly-shop b { font-size: 13px; white-space: nowrap; }
-.dly-shop small { font-size: 10px; font-weight: 800; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dly-shop small { font-size: 11px; font-weight: 800; max-width: 230px; text-transform: none; letter-spacing: 0; white-space: normal; text-align: center; }
 @media (max-width: 640px) {
   .dly-hud { grid-template-columns: 1fr auto; }
   .dly-clock { grid-column: 1 / -1; grid-row: 2; justify-self: center; font-size: 46px; margin-top: -4px; }
